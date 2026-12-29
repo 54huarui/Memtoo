@@ -7,17 +7,26 @@
     falsifying them under <strong>runtime axioms</strong>, and verifying every line citation against a pinned Git commit.
   </p>
   <p>
-    <code>Python &gt;= 3.11</code> · <code>FastAPI + SQLite</code> · <code>Git-Pinned Static Verification</code> · <code>Apache-2.0</code>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-dfb317.svg" alt="License: Apache-2.0" /></a>
+    <a href="./pyproject.toml"><img src="https://img.shields.io/badge/Python-%3E%3D3.11-3776ab.svg" alt="Python >= 3.11" /></a>
+    <img src="https://img.shields.io/badge/Stack-FastAPI_%2B_SQLite-009688.svg" alt="Stack: FastAPI + SQLite" />
+    <a href="./ARCHITECTURE.md"><img src="https://img.shields.io/badge/Docs-Architecture-4c1.svg" alt="Docs: Architecture" /></a>
   </p>
 </div>
+
+<p align="center">
+  <img src="./docs/assets/workbench-demo.gif" alt="Memtoo Web Workbench end-to-end walkthrough on the synthetic tiny-http-core fixture: Findings and CEGAR rounds, pinned source highlight, find_ ID search, bilingual HackerOne report, CodeWiki axioms, Workflow DAG, and per-scan Overview with KV cache hit-rate popover" width="900" />
+  <br />
+  <sub><em>End-to-end walkthrough recorded on a synthetic C fixture (<code>tiny-http-core</code>): Findings &amp; CEGAR → Pinned Source Highlight → <code>find_</code> ID Search → Bilingual HackerOne Report → CodeWiki → Workflow DAG → Per-Scan Overview &amp; KV Cache Popover.</em></sub>
+</p>
 
 ---
 
 ## Why Memtoo
 
-Traditional static analyzers and naive LLM wrappers hunt for sink keywords (`memcpy`, `strcpy`, `free`). That floods reviewers with shallow noise while missing multi-step lifecycle defects—such as publishing a struct flag before an OOM `longjmp` unwinds into a cleanup hook, holding a request-pool pointer in a worker-global slot, or drifting a parser cursor past fixed tail padding across loop iterations.
+Traditional static analyzers and naive LLM wrappers hunt for sink keywords (`memcpy`, `strcpy`, `free`). That floods reviewers with shallow noise while missing multi-step lifecycle defects—such as publishing a struct flag before an OOM `longjmp` unwinds into a cleanup hook, holding a request-pool pointer in a worker-global slot across requests, or drifting a parser cursor past fixed tail padding across loop iterations.
 
-Memtoo replaces sink-matching with a six-agent **Assume-Guarantee + CEGAR** audit loop grounded in exact Git snapshots:
+Memtoo replaces sink-matching with a six-agent **Assume-Guarantee + CEGAR** static audit loop grounded in exact Git snapshots:
 
 ```mermaid
 flowchart LR
@@ -33,10 +42,52 @@ flowchart LR
     A -. "residual anomaly (P1 pivot)" .-> F
 ```
 
-- **Contract-first modeling across 4 dimensions**: `bounds` (integer wraparound, narrow truncation, floor-division guards, loop-cursor drift), `lifetime` (cross-domain pointers, post-`realloc` UAF, double-free), `state_atomicity` (publish-before-init under OOM/`longjmp` bailouts), and `type_aliasing` (union tag confusion, callback re-entrancy).
-- **Hard verification red lines**: `REFINER` and `ARBITER` re-read pinned-commit source lines directly (`git cat-file` + SHA256 check), refuse to treat release-compiled-out `assert(...)` (`-DNDEBUG`) as a production security guard, verify which struct fields a consumer actually reads, and re-anchor findings to the true root-cause file/line.
-- **Context & KV-cache discipline**: Zero-round-trip **Witness Source Prefetch** injects merged source windows and enclosing function headers before Turn 1; single-worker sessions hold prefixes immutable below `78%` of `128K` context before batch-compacting to `45%`; every adapter records per-agent **KV cache hit rates**.
-- **Defensive boundary**: Read-only static auditing on pinned Git commits—no dynamic execution, fuzzing harnesses, or weaponized exploit payloads.
+---
+
+## Workbench Tour
+
+> All screenshots below are captured on a synthetic C demo fixture (`tiny-http-core`) rather than real production targets.
+
+### 1. Assume-Guarantee Findings, CEGAR Debate & Pinned Source
+
+<p align="center">
+  <img src="./docs/assets/findings-cegar.png" alt="Memtoo Findings view displaying a CWE-787 integer-wraparound heap overflow in decode_hdr_frame with clickable Witness steps, Guarantee/Assumption/Trigger cards, 3-round CEGAR debate, and embedded pinned-commit source viewer" width="900" />
+</p>
+
+- **4-dimension contract modeling**: Models `bounds` (wraparound, narrow truncation, floor-division guards, loop-cursor drift), `lifetime` (cross-domain pointers, post-`realloc` UAF, double-free), `state_atomicity` (publish-before-init under OOM/`longjmp`), and `type_aliasing` (union tag confusion, callback re-entrancy).
+- **Transparent adversarial audit trail**: Every finding pairs **Guarantee**, **Assumption**, and **Trigger** cards with clickable Witness steps that jump straight into the embedded pinned-commit source viewer, alongside the full `FALSIFIER → BUILDER_REFINER → ARBITER` debate.
+- **Hard verification red lines**: Refuses to treat release-compiled-out `assert(...)` (`-DNDEBUG`) as a production guard, checks which struct fields a consumer actually reads, and filters false positives cleanly into `Excluded` (while flagging macro-dependent cases as `TBC` for one-click HITL macro re-verification).
+- **Fast triage**: Search by exact `find_...` ID, file path, symbol, or CWE; click any Finding ID pill to copy; record human review status directly in SQLite.
+
+### 2. Per-Scan Overview & Live KV-Cache Telemetry
+
+<p align="center">
+  <img src="./docs/assets/overview-roles.png" alt="Memtoo per-scan Overview dashboard showing 6 KPI cards, a single multi-color stacked Roles token bar with inline KV cache percentages, a hover detail card breaking down all 6 agents, and a filterable subtask table" width="900" />
+</p>
+
+- **Scoped to the active scan**: Switching the scan selector immediately updates all 6 KPIs (Tokens, elapsed & worker wall time, model calls, verdict breakdown, subtask completion, and Builder coverage) plus the filterable/sortable subtask table.
+- **Single stacked `Roles` bar + hover breakdown**: Visually shows each agent's token share in one color-coded bar; hovering any segment or legend pill opens a detail card enumerating share, tokens, **KV cache hit rate**, calls, average tokens/call, task counts, lines read, and wall time across all 6 agents.
+- **KV-cache-friendly context discipline**: Zero-round-trip **Witness Source Prefetch** injects merged pinned-commit windows and enclosing function headers before Turn 1; single-worker sessions keep prefixes immutable below `78%` of `128K` context before batch-compacting to `45%`; adapters capture real cache hit telemetry across OpenAI/DeepSeek, Anthropic, Gemini, and Pi RPC.
+
+### 3. Interactive Collaboration Workflow DAG
+
+<p align="center">
+  <img src="./docs/assets/workflow-dag.png" alt="Memtoo 7-node draggable collaboration Workflow DAG with FALSIFIER selected and right-side drawer displaying progress, tokens, 88.9% KV cache hit rate, wall time, parameters, outputs, and tasks" width="900" />
+</p>
+
+- **Live 7-node DAG (`SCOUT`, `CODEWIKI`, `BUILDER`, `FALSIFIER`, `REFINER`, `ARBITER`, `REPORTER`)**: Pan, zoom, and drag nodes freely; click any node to inspect its progress, token budget, KV cache hit rate, elapsed time, lines read, runtime parameters, outputs, and individual task sessions.
+- **Balanced concurrency**: Runs `1–16` concurrent workers (default `6`) and reserves a dedicated breadth lane for `BUILDER` when `>= 3` workers are active so verification never starves architectural coverage.
+- **CodeWiki explorer (`公理`)**: Inspect the shared `RuntimeAxiom` entries, living semantic memory cards, and prioritized `FocusUnit` slices feeding every worker.
+
+### 4. Evidence-Bounded Bilingual HackerOne Reports
+
+<p align="center">
+  <img src="./docs/assets/hackerone-report.png" alt="Memtoo bilingual HackerOne report card showing CVSS 3.0 9.8 Critical, ZH/EN language switcher, primary CWE-787 with 2 downgraded fallback CWEs, and copyable Description and Impact sections" width="900" />
+</p>
+
+- **Deterministic scoring & CWE hierarchy**: Computes `CVSS 3.0` vector, score, and rating via FIRST's official formula from discrete metrics (never trusting raw LLM arithmetic), paired with 1 specific primary CWE and 2 strictly downgraded fallback CWEs.
+- **EN / ZH bilingual switcher & export**: Generates synchronized English and Simplified Chinese HackerOne-formatted sections (`Summary`, `Steps To Reproduce`, `Supporting Material/References`, `Impact`) with one-click copy, on-demand re-translation, and standalone Markdown/JSON export.
+- **Defensive static boundary**: Cites only verified pinned-commit lines and explicitly forbids weaponized exploit code, shellcode, or live attack payloads.
 
 ---
 
@@ -44,8 +95,8 @@ flowchart LR
 
 > **Before you run**
 > - Requires **Python `>= 3.11`** and **`git`** on `PATH`.
-> - Requires an LLM API key (OpenAI, DeepSeek, Anthropic, Google Gemini, or any OpenAI-compatible gateway) or a local Ollama server. Large repositories consume significant LLM tokens; scans can be paused and resumed at any point.
-> - Runtime state (`.memtwo/memtwo.db`, `.memtwo/api_settings.json`, uploads, and JSONL transcripts) is created in the working directory and excluded by [`.gitignore`](./.gitignore).
+> - Requires an LLM API key (OpenAI, DeepSeek, Anthropic, Google Gemini, or any OpenAI-compatible gateway) or a local Ollama server. Large repositories consume substantial tokens; scans can be paused and resumed cleanly at any time.
+> - Runtime state (`.memtwo/memtwo.db`, `.memtwo/api_settings.json`, uploads, and JSONL transcripts) is created under `.memtwo/` in the working directory and ignored by [`.gitignore`](./.gitignore).
 > - Note: the installable Python package and CLI entrypoint are named `memtwo`.
 
 ### 1. Install from source
@@ -56,7 +107,7 @@ cd Memtoo
 python -m venv .venv
 ```
 
-Activate the virtual environment and install in editable mode:
+Activate the environment and install in editable mode:
 
 ```powershell
 # Windows (PowerShell)
@@ -83,16 +134,15 @@ Expected startup output:
 INFO:     Uvicorn running on http://127.0.0.1:8766 (Press CTRL+C to quit)
 ```
 
-Then in your browser at `http://127.0.0.1:8766`:
+Open `http://127.0.0.1:8766`:
 
-1. Open **Settings (配置)**, select `Native LLM`, enter your provider/model/API key (and optional Base URL), and click **Test** → **Save**.
-2. Click **`+`** in the top-right bar to upload a `.zip` archive (automatically converted into a pinned local Git snapshot) or point directly to a local Git repository path.
-3. Monitor progress in **Overview (总览)** or **Workflow (流程)**, pause/resume safely at any time, and triage confirmed findings in **Findings (漏洞)**.
+1. Go to **Settings (`配置`)**, pick `Native LLM`, enter your provider/model/API key (and optional Base URL), then click **Test** → **Save**.
+2. Click **`+`** in the top-right bar to upload a `.zip` source bundle (automatically initialized as a pinned Git snapshot) or point to a local Git repository.
+3. Follow live progress in **Overview (`总览`)** and **Workflow (`流程`)**, and review verified results in **Findings (`漏洞`)**.
 
 ### 3. Run a CLI Audit
 
 ```bash
-# Set the provider key via environment variable (or pass --api-key / reuse saved Web settings)
 export OPENAI_API_KEY="sk-..."
 
 python -m memtwo scan \
@@ -106,7 +156,7 @@ python -m memtwo scan \
   --json-out report.json
 ```
 
-Example terminal progress and Markdown report excerpt (format verified on the offline test fixture; real counts and verdicts depend on the target repository and model):
+Example terminal summary (format verified on the offline test fixture; real findings depend on the target repository and model):
 
 ```text
 [Memtwo] Created scan `scan_aed61bfb_default_a894d7` @ `aed61bfbaa31` (adapter=`llm-agent`, prompt_cap=10000 tok)
@@ -134,48 +184,30 @@ Example terminal progress and Markdown report excerpt (format verified on the of
 
 ---
 
-## Web Workbench & Core Capabilities
-
-| View / Surface | What You Can Do |
-| :--- | :--- |
-| **Findings (`漏洞`)** | Filter by verdict, search by `find_...` ID / file / symbol / CWE (with click-to-copy IDs), step through Witness call chains in an embedded pinned-commit source viewer, inspect CEGAR rounds, run HITL build-macro re-verification, record human review status, and copy or export bilingual HackerOne reports (FIRST CVSS 3.0 formula-computed score + 1 primary & 2 fallback CWEs). |
-| **CodeWiki (`公理`)** | Browse discovered `RuntimeAxiom` entries, living semantic memory cards, and prioritized `FocusUnit` coverage slices. |
-| **Workflow (`流程`)** | Pan/zoom draggable 7-node collaboration DAG (`SCOUT`, `CODEWIKI`, `BUILDER`, `FALSIFIER`, `REFINER`, `ARBITER`, `REPORTER`) with per-node progress, tokens, KV cache hit rate, wall time, and per-task session inspection. |
-| **Overview (`总览`)** | Per-scan telemetry for the currently selected scan: 6 KPIs, a single multi-color stacked `Roles` bar with a hover detail card (share, tokens, **KV cache hit rate**, calls, avg tok/call, tasks, lines, wall time), and a filterable/sortable subtask table. |
-| **Settings (`配置`)** | Switch engine (`Native LLM` vs. `Pi RPC`), manage API credentials locally in `.memtwo/api_settings.json`, test connectivity, and tune initial prompt / per-worker session context ceilings. |
-
-### Execution Engines
+## Execution Engines & CLI Reference
 
 | Engine | Flag | When to Use |
 | :--- | :--- | :--- |
-| **Native LLM** (default) | `--adapter llm-agent` | Direct `httpx` multi-turn tool-calling for OpenAI, DeepSeek, Anthropic, Google Gemini, Ollama, or custom OpenAI-compatible gateways. Zero subprocess startup overhead; supports hysteresis compaction and KV cache hit-rate collection. |
+| **Native LLM** (default) | `--adapter llm-agent` | Direct `httpx` multi-turn tool-calling for OpenAI, DeepSeek, Anthropic, Google Gemini, Ollama, or custom OpenAI-compatible gateways. Zero subprocess cold-start; full hysteresis compaction and KV cache hit-rate telemetry. |
 | **Pi RPC** | `--adapter pi` | Runs [`pi-coding-agent`](https://github.com/badlogic/pi-mono) in isolated per-task RPC sessions bridged to Memtoo's read-only snapshot tools via [`extensions/memtwo_pi_tools.ts`](./extensions/memtwo_pi_tools.ts). |
-
-### CLI Reference
 
 | Command | Purpose |
 | :--- | :--- |
 | `python -m memtwo serve [--db PATH] [--host HOST] [--port PORT]` | Start the Web Workbench (defaults: `.memtwo/memtwo.db`, `127.0.0.1:8766`). |
-| `python -m memtwo scan --repo PATH [OPTIONS]` | Create and run a pinned-commit audit; supports `--commit`, `--build-config`, `--dimension`, `--max-tasks`, `--json-out`, `--md-out`. |
+| `python -m memtwo scan --repo PATH [OPTIONS]` | Create and run a pinned-commit audit (`--commit`, `--build-config`, `--dimension`, `--max-tasks`, `--json-out`, `--md-out`). |
 | `python -m memtwo resume --db PATH [--scan-id ID]` | Resume a paused or interrupted scan from SQLite. |
 | `python -m memtwo report --db PATH [--scan-id ID] [--md-out PATH] [--json-out PATH]` | Export standalone Markdown or JSON reports from an existing scan. |
 | `python -m memtwo translate-report --db PATH --scan-id ID [--force]` | Translate English-only HackerOne reports in a scan into Simplified Chinese using saved API settings. |
 
-Run `python -m memtwo <command> --help` for the complete flag list. Note that `scan` uses conservative CLI defaults (`--max-prompt-tokens 4500`, `--read-window-lines 90`, `--max-focus-units 10`), whereas the Web Workbench defaults to larger long-context budgets (`10,000` initial prompt, `128,000` session ceiling, `140`-line read window, `6` concurrent workers).
+Run `python -m memtwo <command> --help` for every flag. CLI `scan` defaults to compact budgets (`--max-prompt-tokens 4500`, `--read-window-lines 90`, `--max-focus-units 10`), whereas the Web Workbench defaults to long-context reasoning budgets (`10,000` initial prompt, `128,000` session ceiling, `140`-line read window, `6` concurrent workers).
 
 ---
 
-## Architecture & Scope Boundaries
+## Architecture, Scope & Offline Tests
 
-- **Architecture deep-dive**: See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the module map, dedicated breadth-lane concurrent scheduler, heavy-parser isolation, two-layer root-cause deduplication, hysteresis compaction watermarks, and schema coercion rules.
-- **Target language focus**: `CMemoryIndex` (`memtwo/c_analyzer.py`) is engineered specifically for C and C++ codebases; non-production directories (`tests/`, `fuzz/`, `benchmarks/`, etc.) are automatically filtered when production modules exist.
-- **Verification scope**: Findings represent statically verified source-level contract violations on a pinned Git commit and should be reviewed alongside build-time macro definitions (`configs/default_engine.json`, `configs/strict_hardened.json`, or custom JSON/YAML configs).
-
----
-
-## Development & Offline Verification
-
-The test suite runs completely offline using temporary local Git repositories and stubbed adapters (no API key or network access required):
+- **Architecture specification**: See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the full module map, heavy-parser isolation, two-layer root-cause deduplication, hysteresis compaction watermarks, and resilient schema coercion.
+- **Scope boundaries**: `CMemoryIndex` (`memtwo/c_analyzer.py`) targets C/C++ repositories and automatically filters non-production directories (`tests/`, `fuzz/`, `benchmarks/`, etc.) when production modules exist. Findings represent statically verified source-level contract violations and should be interpreted alongside build macro configs ([`configs/default_engine.json`](./configs/default_engine.json), [`configs/strict_hardened.json`](./configs/strict_hardened.json), or custom JSON/YAML).
+- **Offline test suite** (19 tests using temporary local Git repos and stub adapters—no API key required):
 
 ```bash
 pip install pytest
@@ -193,6 +225,7 @@ Memtoo/
 ├── ARCHITECTURE.md          # System architecture & CEGAR engineering spec
 ├── pyproject.toml           # Package metadata & dependencies
 ├── configs/                 # Preset build macro configs (default_release, strict_hardened)
+├── docs/assets/             # Synthetic demo screenshots & GIF for README
 ├── extensions/              # Pi RPC bridge tool extension (memtwo_pi_tools.ts)
 ├── memtwo/                  # Core Python package & Web Workbench
 │   ├── adapters/            # NativeLLMAdapter, PiAgentAdapter, payload coercion & verification

@@ -7,15 +7,24 @@
     面向 C/C++ 代码仓库进行多步内存安全静态审计。
   </p>
   <p>
-    <code>Python &gt;= 3.11</code> · <code>FastAPI + SQLite</code> · <code>Git 固定提交静态验真</code> · <code>Apache-2.0</code>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-dfb317.svg" alt="开源协议：Apache-2.0" /></a>
+    <a href="./pyproject.toml"><img src="https://img.shields.io/badge/Python-%3E%3D3.11-3776ab.svg" alt="Python >= 3.11" /></a>
+    <img src="https://img.shields.io/badge/Stack-FastAPI_%2B_SQLite-009688.svg" alt="技术栈：FastAPI + SQLite" />
+    <a href="./ARCHITECTURE.md"><img src="https://img.shields.io/badge/Docs-Architecture-4c1.svg" alt="架构文档：ARCHITECTURE.md" /></a>
   </p>
 </div>
+
+<p align="center">
+  <img src="./docs/assets/workbench-demo.gif" alt="Memtoo Web 工作台基于合成 C 工程 tiny-http-core 的完整交互演示：漏洞与 CEGAR 博弈、固定提交源码高亮、find_ 编号检索、双语 HackerOne 报告、CodeWiki 公理库、协作流程 DAG 与单任务总览 KV 缓存命中率浮卡" width="900" />
+  <br />
+  <sub><em>基于合成 C 演示工程（<code>tiny-http-core</code>）录制：漏洞与 CEGAR → 源码定位高亮 → <code>find_</code> 编号搜索 → 双语 HackerOne 报告 → CodeWiki 公理库 → 协作流程 DAG → 当前扫描总览与各 Agent 缓存命中率浮卡。</em></sub>
+</p>
 
 ---
 
 ## 为什么做 Memtoo
 
-传统静态分析工具或简单的“大模型套壳扫描器”大多围绕危险函数列表（`memcpy`、`strcpy`、`free`）做匹配，容易产生大量表层误报，却难以捕捉多步生命周期漏洞——例如在分配完成前先发布状态标志、遭遇 OOM `longjmp` 跳栈后被清理钩子解引用脏指针，把短生命周期请求池指针挂到 Worker 全局结构体造成跨请求 UAF，或循环解析器在多次迭代中将游标推过尾部填充导致越界写。
+传统静态分析工具或简单的“大模型套壳扫描器”大多围绕危险函数列表（`memcpy`、`strcpy`、`free`）做匹配，容易产生大量表层误报，却难以捕捉多步生命周期漏洞——例如在分配完成前先发布状态标志、遭遇 OOM `longjmp` 跳栈后被清理钩子解引用脏指针，把短生命周期请求池指针挂到 Worker 全局结构体造成跨请求 UAF，或循环解析器在多次迭代中把游标推过尾部填充导致越界写。
 
 Memtoo 用六个分工明确的 Agent 组成 **Assume-Guarantee + CEGAR** 静态审计闭环，所有结论均在固定 Git 提交快照上逐行核验：
 
@@ -33,10 +42,52 @@ flowchart LR
     A -. "残余异常 (P1 跨边界跟进)" .-> F
 ```
 
-- **四维语义契约建模**：覆盖 `bounds`（整数回绕、窄整型截断、整除下近似守卫、循环游标累计越界）、`lifetime`（跨生命周期域指针逃逸、`realloc` 后 UAF、重复释放）、`state_atomicity`（先发布后初始化与 OOM/`longjmp` 中途跳栈）与 `type_aliasing`（联合体标签错配与回调重入失效）。
-- **严格静态验真红线**：`REFINER` 与 `ARBITER` 直接重读固定提交源码（`git cat-file` + SHA256 行级校验），不将发布态会被编译移除的 `assert(...)`（`-DNDEBUG`）当作有效安全边界，逐字段核查消费侧实际读取范围，并在根因漂移时自动重锚定到真实缺陷位置。
-- **上下文纪律与 KV 缓存效率**：零轮次 **Witness 源码预取**在首轮前直接注入合并后的源码窗口与外层函数签名；单 Worker 会话在 `128K` 上限的 `78%` 高水位以下保持对话前缀零改动，触达后批量压缩至 `45%` 低水位，并实时采集各 Agent 的 **KV 缓存命中率**。
-- **防御性边界**：仅基于固定 Git 提交做只读静态分析，不执行目标二进制，不生成可武器化利用代码或实弹攻击载荷。
+---
+
+## 工作台功能导览
+
+> 以下截图均基于合成 C 演示工程（`tiny-http-core`）采集，不含真实目标或个人数据。
+
+### 1. Assume-Guarantee 漏洞详情、CEGAR 博弈与固定提交源码
+
+<p align="center">
+  <img src="./docs/assets/findings-cegar.png" alt="Memtoo 漏洞与 CEGAR 视图：展示 decode_hdr_frame 的 CWE-787 整数回绕堆溢出、可点击的 Witness 调用链、Guarantee/Assumption/Trigger 契约卡片、3 轮 CEGAR 博弈记录与内嵌源码查看器" width="900" />
+</p>
+
+- **四维契约建模**：覆盖 `bounds`（整数回绕、窄整型截断、整除下近似守卫、循环游标累计越界）、`lifetime`（跨生命周期域指针逃逸、`realloc` 后 UAF、重复释放）、`state_atomicity`（先发布后初始化与 OOM/`longjmp` 跳栈）与 `type_aliasing`（联合体标签错配与回调重入失效）。
+- **完整可追溯博弈链**：每条发现并列呈现 **Guarantee / Assumption / Trigger** 三元契约卡片与可点击的 Witness 步进栏（点击即跳转到对应固定提交源码行并高亮），下方完整展示 `FALSIFIER → BUILDER_REFINER → ARBITER` 多轮博弈记录。
+- **严格静态验真红线**：不把发布态会被编译移除的 `assert(...)`（`-DNDEBUG`）当作有效安全边界，逐字段核查消费侧实际读取范围；经守卫反驳的误报自动归入「已排除」，依赖未定构建宏的条目归入「待确认」并支持一键 HITL 宏条件重验。
+- **高效检索与复核**：支持按 `find_...` 编号、文件路径、函数符号、CWE 实时检索与一键复制 Finding ID，支持保存人工复核结论。
+
+### 2. 当前扫描总览与各 Agent KV 缓存命中率
+
+<p align="center">
+  <img src="./docs/assets/overview-roles.png" alt="Memtoo 当前扫描总览仪表盘：展示 6 项核心 KPI、单条多色 Roles 占比长条及内联 KV 缓存命中率标签、鼠标悬停浮出的 6 个 Agent 详细指标卡片以及子任务列表" width="900" />
+</p>
+
+- **严格聚焦当前扫描**：切换顶部扫描下拉框时，6 项 KPI（Tokens、耗时与 Worker 累计耗时、调用数、漏洞分布、子任务进度、Builder 覆盖）以及下方可按角色/状态筛选和排序的 `Tasks` 子任务表均即时联动刷新。
+- **单条多色 `Roles` 占比条 + 悬停详表浮卡**：用一根分色长条直观呈现各 Agent 的 Token 占比；鼠标悬停在任意色段或图例上，自动浮出半透明详情卡片，列举全部 6 个 Agent 的占比、Tokens、**KV 缓存命中率**、调用次数、均次 Token、任务进度、读行与耗时。
+- **缓存友好的上下文纪律**：零轮次 **Witness 源码预取**在首轮前直接注入合并源码窗口与外层函数签名；单 Worker 会话在 `128K` 上限的 `78%` 高水位以下保持对话前缀零改动，触达后批量压回 `45%` 低水位；适配器实时采集 OpenAI / DeepSeek、Anthropic、Gemini 与 Pi RPC 返回的缓存命中统计。
+
+### 3. 可交互协作工作流 DAG
+
+<p align="center">
+  <img src="./docs/assets/workflow-dag.png" alt="Memtoo 7 节点可拖拽协作工作流 DAG 画布，选中 FALSIFIER 节点后右侧抽屉展示进度、Tokens、88.9% 缓存命中率、耗时读行、参数、产出与子任务列表" width="900" />
+</p>
+
+- **7 节点实时协作画布（`SCOUT`、`CODEWIKI`、`BUILDER`、`FALSIFIER`、`REFINER`、`ARBITER`、`REPORTER`）**：支持自由缩放、拖拽节点与重置视图，点击任意节点即可在右侧抽屉查看进度、Tokens、KV 缓存命中率、耗时/读行、运行参数、产出汇总及单个子任务的源码读取会话。
+- **广度保护并发调度**：支持 `1–16` Worker 并发（默认 `6`），并发数 `>= 3` 时自动保留 1 条 `BUILDER` 广度通道，避免高优先级验证任务饿死整体模块覆盖。
+- **CodeWiki 公理库（`公理`）**：集中浏览提炼出的 `RuntimeAxiom` 运行时公理、活记忆卡片与按优先级排序的 `FocusUnit` 切片。
+
+### 4. 证据受限的双语 HackerOne 漏洞报告
+
+<p align="center">
+  <img src="./docs/assets/hackerone-report.png" alt="Memtoo 双语 HackerOne 漏洞报告卡片：展示 CVSS 3.0 9.8 Critical、中英文切换按钮、主 CWE-787 与 2 个降级备选 CWE 以及可一键复制的描述与影响段落" width="900" />
+</p>
+
+- **官方公式核算与 CWE 阶梯**：依据模型输出的 8 项离散指标由后端按 FIRST 官方公式精确核算 `CVSS 3.0` 向量、分数与等级（不依赖模型心算），并附带 1 个精确主 CWE 与 2 个严格降级的备选 CWE。
+- **中英文一键切换与导出**：同步生成英文原文与简体中文译文（固定包含 `Summary` / `Steps To Reproduce` / `Supporting Material/References` / `Impact`），支持一键复制、按需重新翻译以及导出独立 Markdown / JSON 报告。
+- **防御性静态边界**：严格锚定固定 Git 提交行号，不生成任何可武器化利用代码、shellcode 或实弹攻击载荷。
 
 ---
 
@@ -83,16 +134,15 @@ python -m memtwo serve --db .memtwo/memtwo.db --port 8766
 INFO:     Uvicorn running on http://127.0.0.1:8766 (Press CTRL+C to quit)
 ```
 
-随后在浏览器打开 `http://127.0.0.1:8766`：
+在浏览器打开 `http://127.0.0.1:8766`：
 
 1. 进入 **配置** 页面，选择 `Native LLM`，填入 Provider、Model、API Key（及可选 Base URL），点击 **测试** → **保存**。
 2. 点击右上角 **`+`**，上传源码 `.zip`（自动初始化为固定提交 Git 快照）或填入本地 Git 仓库路径并启动扫描。
-3. 在 **总览** 与 **流程** 页面实时观察消耗、各 Agent 缓存命中率与进度，可随时暂停/续跑，并在 **漏洞** 页面审查确认结果。
+3. 在 **总览** 与 **流程** 页面实时观察消耗、各 Agent 缓存命中率与进度，并在 **漏洞** 页面审查确认结果。
 
 ### 3. 通过命令行直接扫描
 
 ```bash
-# 通过环境变量提供密钥（也可用 --api-key 覆盖或直接复用 Web 端已保存配置）
 export OPENAI_API_KEY="sk-..."
 
 python -m memtwo scan \
@@ -106,7 +156,7 @@ python -m memtwo scan \
   --json-out report.json
 ```
 
-命令行输出与导出的 Markdown 报告格式示例（基于离线测试样本实测格式；真实项目的结果数量与裁决取决于目标源码与所选模型）：
+命令行输出示例（基于离线测试样本实测格式；真实项目结果取决于目标源码与所选模型）：
 
 ```text
 [Memtwo] Created scan `scan_aed61bfb_default_a894d7` @ `aed61bfbaa31` (adapter=`llm-agent`, prompt_cap=10000 tok)
@@ -134,48 +184,30 @@ python -m memtwo scan \
 
 ---
 
-## Web 工作台与核心能力
-
-| 页面视图 | 主要功能 |
-| :--- | :--- |
-| **漏洞** | 支持按裁决状态筛选以及按 `find_...` 编号、文件、函数、CWE 检索（支持一键复制 Finding ID）；内嵌固定提交源码高亮与 Witness 轨迹步进、CEGAR 博弈轮次、HITL 宏条件局部重验/分叉扫描、人工复核与双语 HackerOne 报告（FIRST 官方公式核算 CVSS 3.0 + 1 个主 CWE 与 2 个降级备选 CWE，支持导出 MD/JSON）。 |
-| **公理** | 浏览自动提炼的运行时公理（`RuntimeAxiom`）、CodeWiki 活记忆卡片与按优先级排序的焦点单元（`FocusUnit`）。 |
-| **流程** | 可拖拽缩放的 7 节点协作 DAG 画布（`SCOUT`、`CODEWIKI`、`BUILDER`、`FALSIFIER`、`REFINER`、`ARBITER`、`REPORTER`），右侧抽屉实时展示进度、Tokens、缓存命中率、耗时/读行与子任务会话详情。 |
-| **总览** | 针对当前选中扫描的遥测面板：6 项核心 KPI、单条多色 `Roles` 占比条（悬停浮出各 Agent 详细统计表与 **KV 缓存命中率**），以及支持按角色/状态筛选与多维度排序的当前扫描子任务表。 |
-| **配置** | 切换执行引擎（`Native LLM` / `Pi RPC`）、本地保存 API 密钥与 Base URL、连通性一键测试及上下文上限配置。 |
-
-### 执行引擎选择
+## 执行引擎与命令行参考
 
 | 引擎 | 参数 | 适用场景 |
 | :--- | :--- | :--- |
-| **Native LLM**（默认） | `--adapter llm-agent` | 基于 `httpx` 原生直连 OpenAI、DeepSeek、Anthropic、Google Gemini、Ollama 及兼容网关，无子进程冷启动开销，内置滞后压缩与 KV 缓存命中率统计。 |
+| **Native LLM**（默认） | `--adapter llm-agent` | 基于 `httpx` 原生直连 OpenAI、DeepSeek、Anthropic、Google Gemini、Ollama 及兼容网关，无子进程冷启动开销，支持滞后压缩与 KV 缓存命中率统计。 |
 | **Pi RPC** | `--adapter pi` | 以独立任务会话驱动 [`pi-coding-agent`](https://github.com/badlogic/pi-mono)，并通过 [`extensions/memtwo_pi_tools.ts`](./extensions/memtwo_pi_tools.ts) 桥接只读源码与 CodeWiki 工具。 |
-
-### 命令行子命令一览
 
 | 命令 | 说明 |
 | :--- | :--- |
 | `python -m memtwo serve [--db PATH] [--host HOST] [--port PORT]` | 启动 Web 工作台（默认 `.memtwo/memtwo.db`、`127.0.0.1:8766`）。 |
-| `python -m memtwo scan --repo PATH [OPTIONS]` | 在固定提交上创建并运行扫描，支持 `--commit`、`--build-config`、`--dimension`、`--max-tasks`、`--json-out`、`--md-out`。 |
+| `python -m memtwo scan --repo PATH [OPTIONS]` | 在固定提交上创建并运行扫描（`--commit`、`--build-config`、`--dimension`、`--max-tasks`、`--json-out`、`--md-out`）。 |
 | `python -m memtwo resume --db PATH [--scan-id ID]` | 从 SQLite 断点续跑已暂停或中断的扫描。 |
 | `python -m memtwo report --db PATH [--scan-id ID] [--md-out PATH] [--json-out PATH]` | 从已有扫描结果导出独立 Markdown / JSON 报告。 |
 | `python -m memtwo translate-report --db PATH --scan-id ID [--force]` | 使用已保存的 API 配置将扫描中的英文 HackerOne 报告批量译为简体中文。 |
 
-执行 `python -m memtwo <子命令> --help` 可查看完整参数。其中 `scan` 命令行默认参数较保守（`--max-prompt-tokens 4500`、`--read-window-lines 90`、`--max-focus-units 10`），Web 工作台则默认面向长上下文模型（开局 `10,000` tok、单会话 `128,000` tok、`140` 行读窗口、`6` Worker 并发）。
+执行 `python -m memtwo <子命令> --help` 可查看完整参数。命令行 `scan` 默认预算较保守（`--max-prompt-tokens 4500`、`--read-window-lines 90`、`--max-focus-units 10`），Web 工作台则默认面向长上下文模型（开局 `10,000` tok、单会话 `128,000` tok、`140` 行读窗口、`6` Worker 并发）。
 
 ---
 
-## 架构文档与适用范围
+## 架构文档、适用范围与离线测试
 
-- **深入架构设计**：请参阅 [`ARCHITECTURE.md`](./ARCHITECTURE.md)，了解模块分层、并发广度保留通道、重型解析函数隔离、两层根因去重、滞后压缩双水位及输出容错规范化机制。
-- **目标语言范围**：`CMemoryIndex`（`memtwo/c_analyzer.py`）专为 C / C++ 工程设计；存在生产代码时会自动过滤 `tests/`、`fuzz/`、`benchmarks/` 等非生产噪音目录。
-- **验证边界**：产出结论属于固定 Git 提交上的静态源码级契约违背证明，实际复核时应结合目标构建宏定义（预设配置见 [`configs/default_engine.json`](./configs/default_engine.json) 与 [`configs/strict_hardened.json`](./configs/strict_hardened.json)，也支持自定义 JSON/YAML）。
-
----
-
-## 开发与离线测试
-
-全部单元测试均使用本地临时 Git 仓库与桩适配器离线运行，无需 API Key 或联网：
+- **深入架构设计**：请参阅 [`ARCHITECTURE.md`](./ARCHITECTURE.md)，了解模块分层、重型解析函数隔离、两层根因去重、滞后压缩双水位及输出容错规范化机制。
+- **适用范围与边界**：`CMemoryIndex`（`memtwo/c_analyzer.py`）专为 C / C++ 仓库设计，存在生产代码时会自动过滤 `tests/`、`fuzz/`、`benchmarks/` 等非生产噪音目录；产出结论属于固定 Git 提交上的静态源码级契约违背，复核时应结合目标构建宏配置（见 [`configs/default_engine.json`](./configs/default_engine.json)、[`configs/strict_hardened.json`](./configs/strict_hardened.json) 或自定义 JSON/YAML）。
+- **离线单元测试**（全部 19 项测试均使用本地临时 Git 仓库与桩适配器离线运行，无需 API Key）：
 
 ```bash
 pip install pytest
@@ -193,6 +225,7 @@ Memtoo/
 ├── ARCHITECTURE.md          # 系统架构与 CEGAR 工程设计规范
 ├── pyproject.toml           # Python 打包与依赖声明
 ├── configs/                 # 预设构建宏配置（default_release / strict_hardened）
+├── docs/assets/             # README 展示用合成演示截图与动图
 ├── extensions/              # Pi RPC 模式只读工具桥接扩展 (memtwo_pi_tools.ts)
 ├── memtwo/                  # 核心 Python 包与 Web 工作台
 │   ├── adapters/            # NativeLLMAdapter、PiAgentAdapter、输出容错规范化与验真
