@@ -7,6 +7,7 @@ name = "memtwo"
 version = "1.0.0"
 description = "Memtwo: Assume-Guarantee & CEGAR Multi-Agent Memory Safety Auditing Platform with Living CodeWiki"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = [
     "click>=8.1.0",

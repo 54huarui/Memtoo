@@ -7,7 +7,7 @@
     面向 C/C++ 代码仓库进行多步内存安全静态审计。
   </p>
   <p>
-    <code>Python &gt;= 3.11</code> · <code>FastAPI + SQLite</code> · <code>Git 固定提交静态验真</code> · <code>CLI 包名：memtwo</code>
+    <code>Python &gt;= 3.11</code> · <code>FastAPI + SQLite</code> · <code>Git 固定提交静态验真</code> · <code>Apache-2.0</code>
   </p>
 </div>
 
@@ -187,6 +187,7 @@ pytest tests/
 
 ```text
 Memtoo/
+├── LICENSE                  # Apache License 2.0 开源协议
 ├── README.md                # 英文主说明文档
 ├── README.zh-CN.md          # 简体中文说明文档
 ├── ARCHITECTURE.md          # 系统架构与 CEGAR 工程设计规范
@@ -213,5 +214,11 @@ Memtoo/
 ```
 
 </details>
+
+---
+
+## 开源协议
+
+本项目基于 [Apache License 2.0](./LICENSE) 开源（`Copyright 2026 54huarui`）。
 
 如果 Memtoo 对你的 C/C++ 内存安全审计或代码审查有帮助，欢迎点一颗 Star。

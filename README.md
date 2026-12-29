@@ -7,7 +7,7 @@
     falsifying them under <strong>runtime axioms</strong>, and verifying every line citation against a pinned Git commit.
   </p>
   <p>
-    <code>Python &gt;= 3.11</code> · <code>FastAPI + SQLite</code> · <code>Git-Pinned Static Verification</code> · <code>CLI package: memtwo</code>
+    <code>Python &gt;= 3.11</code> · <code>FastAPI + SQLite</code> · <code>Git-Pinned Static Verification</code> · <code>Apache-2.0</code>
   </p>
 </div>
 
@@ -187,6 +187,7 @@ pytest tests/
 
 ```text
 Memtoo/
+├── LICENSE                  # Apache License 2.0
 ├── README.md                # English documentation (default)
 ├── README.zh-CN.md          # Simplified Chinese documentation
 ├── ARCHITECTURE.md          # System architecture & CEGAR engineering spec
@@ -213,5 +214,11 @@ Memtoo/
 ```
 
 </details>
+
+---
+
+## License
+
+Licensed under the [Apache License, Version 2.0](./LICENSE) (`Copyright 2026 54huarui`).
 
 If Memtoo helps your C/C++ security research or code review workflow, feel free to star the repository.
