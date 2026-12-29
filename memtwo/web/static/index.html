@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Memtwo</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261229.4" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261229.4" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="navbar">
+      <div class="nav-left">
+        <div class="brand" title="Memtwo · CEGAR Memory Safety Audit">
+          <img class="brand-logo-img" src="/static/logo.svg?v=20261229.4" alt="Memtwo" width="26" height="26" />
+          <span class="brand-name">Memtwo</span>
+        </div>
+        <span class="nav-divider"></span>
+        <div class="scan-picker-wrap">
+          <select id="scanSelect" class="scan-picker" aria-label="选择扫描记录">
+            <option value="">无扫描记录</option>
+          </select>
+          <button id="btnDeleteScan" class="btn btn-icon btn-ghost" title="删除当前扫描" style="display:none;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6"/>
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+              <path d="M10 11v6"/><path d="M14 11v6"/>
+              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+            </svg>
+          </button>
+        </div>
+        <span id="navScanStatus" class="pill pill-icon" style="display:none;"></span>
+      </div>
+
+      <nav class="nav-center" aria-label="主导航">
+        <button class="nav-btn active" data-view="vulns" title="漏洞与证伪">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>漏洞</span>
+        </button>
+        <button class="nav-btn" data-view="codewiki" title="CodeWiki 公理库">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>公理</span>
+        </button>
+        <button class="nav-btn" data-view="workflow" title="协作工作流">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="3" width="6" height="6" rx="1.5"/><rect x="9" y="15" width="6" height="6" rx="1.5"/><path d="M6 9v3a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9"/><path d="M12 13v2"/></svg>
+          <span>流程</span>
+        </button>
+        <button class="nav-btn" data-view="overview" title="任务总览">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg>
+          <span>总览</span>
+        </button>
+        <button class="nav-btn" data-view="api" title="API 与上下文配置">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>配置</span>
+        </button>
+      </nav>
+
+      <div class="nav-right">
+        <button id="btnPauseResume" class="btn btn-icon" style="display:none;" aria-label="暂停或继续"></button>
+        <button id="btnOpenUpload" class="btn btn-primary btn-icon" title="新建审计 / 上传源码" aria-label="新建审计">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="workspace" class="workspace"></main>
+  </div>
+
+  <!-- Upload Source & Start Memory Audit Modal -->
+  <div id="uploadModal" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 class="modal-title">新建审计</h3>
+        <button id="btnCloseUpload" class="btn btn-ghost btn-icon" title="关闭" aria-label="关闭">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="seg-tabs">
+        <button class="seg-tab active" data-srcmode="zip">ZIP</button>
+        <button class="seg-tab" data-srcmode="local">本地 Git</button>
+      </div>
+
+      <div id="srcPaneZip">
+        <div id="zipDropzone" class="dropzone">
+          <input id="zipFileInput" type="file" accept=".zip" style="display:none;" />
+          <div class="dropzone-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <div id="zipDropText" class="dropzone-title">拖拽或选择 .zip 源码包</div>
+        </div>
+        <div id="zipStatus" class="toast-bar"></div>
+      </div>
+
+      <div id="srcPaneLocal" style="display:none;">
+        <div class="field">
+          <label>仓库路径</label>
+          <input id="inpLocalRepo" class="mono" placeholder="D:\path\to\project" />
+        </div>
+        <div class="field">
+          <label>Commit / Branch</label>
+          <input id="inpCommitRef" class="mono" value="HEAD" />
+        </div>
+      </div>
+
+      <div class="field" style="margin-top:14px;">
+        <label>维度</label>
+        <select id="selDimScope">
+          <option value="all">全部 (Bounds · Lifetime · Atomicity · Aliasing)</option>
+          <option value="state_atomicity">State Atomicity (CWE-824)</option>
+          <option value="lifetime">Lifetime / UAF (CWE-416)</option>
+          <option value="bounds">Bounds / Overflow (CWE-190 · CWE-787)</option>
+          <option value="type_aliasing">Type Aliasing (CWE-843)</option>
+        </select>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label>构建预设</label>
+          <select id="selBuildPreset"></select>
+        </div>
+        <div class="field">
+          <label>引擎</label>
+          <select id="selScanAdapter">
+            <option value="">默认</option>
+            <option value="llm-agent">Native LLM</option>
+            <option value="pi">Pi RPC</option>
+          </select>
+        </div>
+      </div>
+
+      <details class="adv-details">
+        <summary>高级参数</summary>
+        <div class="form-grid" style="margin-top:12px;">
+          <div class="field">
+            <label>开局 Prompt 上限</label>
+            <input id="inpPromptCap" class="mono" type="number" value="10000" />
+          </div>
+          <div class="field">
+            <label>单 Worker 会话上限</label>
+            <input id="inpSessionCap" class="mono" type="number" value="128000" />
+          </div>
+          <div class="field">
+            <label>读行窗口</label>
+            <input id="inpWindowLines" class="mono" type="number" value="140" />
+          </div>
+          <div class="field">
+            <label>Workers (1~16)</label>
+            <input id="inpMaxWorkers" class="mono" type="number" min="1" max="16" value="6" />
+          </div>
+          <div class="field">
+            <label>config_id</label>
+            <input id="inpConfigId" class="mono" value="default" />
+          </div>
+          <div class="field">
+            <label>target</label>
+            <input id="inpTarget" class="mono" value="" placeholder="可选" />
+          </div>
+          <div class="field">
+            <label>defines JSON</label>
+            <input id="inpDefines" class="mono" value="{}" />
+          </div>
+          <div class="field">
+            <label>unknown_conditions</label>
+            <input id="inpUnknown" class="mono" value="" />
+          </div>
+        </div>
+      </details>
+
+      <div class="modal-foot">
+        <button id="btnCancelUpload" class="btn">取消</button>
+        <button id="btnStartScan" class="btn btn-primary">启动</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=20261229.4"></script>
+</body>
+</html>

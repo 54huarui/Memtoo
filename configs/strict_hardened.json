@@ -1,0 +1,10 @@
+{
+  "config_id": "strict_hardened",
+  "target": null,
+  "defines": {
+    "HARDENED_BOUNDS_CHECK": 1
+  },
+  "flags": ["-O2", "-DHARDENED_BOUNDS_CHECK=1"],
+  "unknown_conditions": [],
+  "notes": "Hardened build configuration with explicit bounds/cleanup macro guards enabled."
+}

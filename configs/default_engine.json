@@ -1,0 +1,8 @@
+{
+  "config_id": "default_release",
+  "target": null,
+  "defines": {},
+  "flags": ["-O2"],
+  "unknown_conditions": [],
+  "notes": "Standard release build configuration."
+}
