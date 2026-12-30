@@ -36,6 +36,20 @@ def _dedup(items: Iterable[str]) -> List[str]:
     return out
 
 
+class DuplicateScanError(ValueError):
+    """Raised when attempting to create a new scan using a scan_id that already exists."""
+
+    def __init__(self, scan_id: str, message: Optional[str] = None) -> None:
+        self.scan_id = scan_id
+        super().__init__(
+            message
+            or (
+                f"Scan ID {scan_id!r} already exists. "
+                "Choose a different scan_id for a new scan, or resume the existing scan."
+            )
+        )
+
+
 class SQLiteStore:
     """Thread-safe WAL SQLite store supporting atomic task commits and crash recovery."""
 
@@ -185,6 +199,37 @@ class SQLiteStore:
             )
 
     # ---- Scan CRUD ----
+
+    def insert_scan(self, scan: ScanRecord, initial_task: Optional[TaskRecord] = None) -> None:
+        """Atomically insert a brand-new scan (and optional initial task), rejecting duplicate scan_id."""
+        scan.updated_at = utc_now_iso()
+        try:
+            with self._conn:
+                cur = self._conn.cursor()
+                cur.execute(
+                    """
+                    INSERT INTO scans (scan_id, repo_id, repo_path, git_commit, build_config_id, status, stop_reason, payload_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        scan.scan_id,
+                        scan.repo_id,
+                        scan.repo_path,
+                        scan.git_commit,
+                        scan.build_config_id,
+                        scan.status.value,
+                        scan.stop_reason.value,
+                        scan.model_dump_json(),
+                        scan.created_at,
+                        scan.updated_at,
+                    ),
+                )
+                if initial_task is not None:
+                    self._enqueue_task_cursor(cur, initial_task)
+        except sqlite3.IntegrityError as exc:
+            if self._conn.execute("SELECT 1 FROM scans WHERE scan_id = ?", (scan.scan_id,)).fetchone():
+                raise DuplicateScanError(scan.scan_id) from exc
+            raise
 
     def upsert_scan(self, scan: ScanRecord) -> None:
         scan.updated_at = utc_now_iso()
