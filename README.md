@@ -254,4 +254,12 @@ Memtoo/
 
 Licensed under the [Apache License, Version 2.0](./LICENSE) (`Copyright 2026 54huarui`).
 
-If Memtoo helps your C/C++ security research or code review workflow, feel free to star the repository.
+
+## ⭐ Support Memtoo
+
+Memtoo is an independent open-source project built to make AI-assisted code auditing more transparent and accessible.
+
+If you find it useful, a star would mean a lot to me. It helps more developers discover the project and encourages me to keep improving it.
+
+Feedback, feature requests, and contributions are always welcome!
+
