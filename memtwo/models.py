@@ -247,6 +247,7 @@ class ScanRecord(BaseModel):
     scope: ScanScope = Field(default_factory=ScanScope)
     budget: BudgetSpec = Field(default_factory=BudgetSpec)
     usage: UsageStats = Field(default_factory=UsageStats)
+    elapsed_wall_seconds: float = 0.0
     adapter_name: str = "llm-agent"
     invariant_focus: List[str] = Field(default_factory=lambda: ["all"])
     status: ScanStatus = ScanStatus.RUNNING

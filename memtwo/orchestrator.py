@@ -159,14 +159,16 @@ class MemtwoOrchestrator:
         verifier = EvidenceVerifier(reader)
         c_index = CMemoryIndex(reader)
 
-        run_start = time.monotonic()
         worker_count = max(1, min(16, int(getattr(scan.budget, "max_workers", 6) or 6)))
+        prior_elapsed = self._resolve_prior_elapsed(scan, worker_count)
+        run_start = time.monotonic()
         if max_tasks is not None or worker_count <= 1:
             return self._run_serial(
                 scan_id=scan_id,
                 reader=reader,
                 verifier=verifier,
                 c_index=c_index,
+                prior_elapsed=prior_elapsed,
                 run_start=run_start,
                 max_tasks=max_tasks,
                 should_pause=should_pause,
@@ -180,13 +182,30 @@ class MemtwoOrchestrator:
             reader=reader,
             verifier=verifier,
             c_index=c_index,
+            prior_elapsed=prior_elapsed,
             run_start=run_start,
             worker_count=worker_count,
             should_pause=should_pause,
             step_delay_seconds=step_delay_seconds,
         )
 
-    def _finalize_terminal_status(self, scan_id: str) -> ScanRecord:
+    @staticmethod
+    def _resolve_prior_elapsed(scan: ScanRecord, worker_count: int) -> float:
+        """Returns previously accumulated active runtime without double-counting current-run tasks."""
+        recorded = float(getattr(scan, "elapsed_wall_seconds", 0.0) or 0.0)
+        if recorded > 0.0:
+            return recorded
+        # Backward-compatible fallback for legacy scans persisted before `elapsed_wall_seconds` existed.
+        if scan.usage.wall_seconds > 0.0:
+            prev_workers = max(1, int(getattr(scan.budget, "max_workers", worker_count) or worker_count))
+            return round(float(scan.usage.wall_seconds) / prev_workers, 4)
+        return 0.0
+
+    def _finalize_terminal_status(
+        self,
+        scan_id: str,
+        elapsed_wall_seconds: Optional[float] = None,
+    ) -> ScanRecord:
         self._finalize_unsettled_challenges(scan_id, StopReason.COMPLETED)
         all_tasks = self.store.get_tasks(scan_id)
         failed_tasks = [t for t in all_tasks if t.status == TaskStatus.FAILED]
@@ -195,11 +214,26 @@ class MemtwoOrchestrator:
             # silently lost after exhausted retries. Surface the terminal
             # state so the UI/operator can distinguish it from a clean run.
             if all(t.stop_reason == StopReason.BUDGET_EXHAUSTED for t in failed_tasks):
-                self.store.update_scan_status(scan_id, ScanStatus.FAILED, StopReason.BUDGET_EXHAUSTED)
+                self.store.update_scan_status(
+                    scan_id,
+                    ScanStatus.FAILED,
+                    StopReason.BUDGET_EXHAUSTED,
+                    elapsed_wall_seconds=elapsed_wall_seconds,
+                )
             else:
-                self.store.update_scan_status(scan_id, ScanStatus.FAILED, StopReason.MODEL_CALL_FAILED)
+                self.store.update_scan_status(
+                    scan_id,
+                    ScanStatus.FAILED,
+                    StopReason.MODEL_CALL_FAILED,
+                    elapsed_wall_seconds=elapsed_wall_seconds,
+                )
         else:
-            self.store.update_scan_status(scan_id, ScanStatus.COMPLETED, StopReason.COMPLETED)
+            self.store.update_scan_status(
+                scan_id,
+                ScanStatus.COMPLETED,
+                StopReason.COMPLETED,
+                elapsed_wall_seconds=elapsed_wall_seconds,
+            )
         return self.store.get_scan(scan_id)  # type: ignore[return-value]
 
     def _run_serial(
@@ -208,6 +242,7 @@ class MemtwoOrchestrator:
         reader: SnapshotReader,
         verifier: EvidenceVerifier,
         c_index: CMemoryIndex,
+        prior_elapsed: float,
         run_start: float,
         max_tasks: Optional[int],
         should_pause: Optional[Callable[[], bool]],
@@ -215,34 +250,65 @@ class MemtwoOrchestrator:
     ) -> ScanRecord:
         executed = 0
 
-        while True:
-            scan = self.store.get_scan(scan_id)
-            assert scan is not None
+        def _current_elapsed() -> float:
+            return round(prior_elapsed + max(0.0, time.monotonic() - run_start), 4)
 
-            if should_pause is not None and should_pause():
-                if self._has_pending_tasks(scan_id):
-                    self.store.update_scan_status(scan_id, ScanStatus.PAUSED, StopReason.PAUSED_BY_CALLER)
-                    return self.store.get_scan(scan_id)  # type: ignore[return-value]
+        try:
+            while True:
+                scan = self.store.get_scan(scan_id)
+                assert scan is not None
 
-            if max_tasks is not None and executed >= max_tasks:
-                if self._has_pending_tasks(scan_id):
-                    self.store.update_scan_status(scan_id, ScanStatus.PAUSED, StopReason.PAUSED_BY_CALLER)
-                    return self.store.get_scan(scan_id)  # type: ignore[return-value]
+                if should_pause is not None and should_pause():
+                    if self._has_pending_tasks(scan_id):
+                        self.store.update_scan_status(
+                            scan_id,
+                            ScanStatus.PAUSED,
+                            StopReason.PAUSED_BY_CALLER,
+                            elapsed_wall_seconds=_current_elapsed(),
+                        )
+                        return self.store.get_scan(scan_id)  # type: ignore[return-value]
 
-            elapsed = scan.usage.wall_seconds + (time.monotonic() - run_start)
-            if self._is_global_budget_exhausted(scan, elapsed):
-                self._finalize_unsettled_challenges(scan_id, StopReason.BUDGET_EXHAUSTED)
-                self.store.update_scan_status(scan_id, ScanStatus.BUDGET_EXHAUSTED, StopReason.BUDGET_EXHAUSTED)
-                return self.store.get_scan(scan_id)  # type: ignore[return-value]
+                if max_tasks is not None and executed >= max_tasks:
+                    if self._has_pending_tasks(scan_id):
+                        self.store.update_scan_status(
+                            scan_id,
+                            ScanStatus.PAUSED,
+                            StopReason.PAUSED_BY_CALLER,
+                            elapsed_wall_seconds=_current_elapsed(),
+                        )
+                        return self.store.get_scan(scan_id)  # type: ignore[return-value]
 
-            task = self.store.claim_next_ready_task(scan_id)
-            if task is None:
-                return self._finalize_terminal_status(scan_id)
+                elapsed = _current_elapsed()
+                if self._is_global_budget_exhausted(scan, elapsed):
+                    if self._has_pending_tasks(scan_id):
+                        self._finalize_unsettled_challenges(scan_id, StopReason.BUDGET_EXHAUSTED)
+                        self.store.update_scan_status(
+                            scan_id,
+                            ScanStatus.BUDGET_EXHAUSTED,
+                            StopReason.BUDGET_EXHAUSTED,
+                            elapsed_wall_seconds=elapsed,
+                        )
+                        return self.store.get_scan(scan_id)  # type: ignore[return-value]
+                    return self._finalize_terminal_status(scan_id, elapsed_wall_seconds=elapsed)
 
-            self._execute_task_with_retry(scan, task, reader, verifier, c_index)
-            executed += 1
-            if step_delay_seconds > 0:
-                time.sleep(step_delay_seconds)
+                task = self.store.claim_next_ready_task(scan_id)
+                if task is None:
+                    return self._finalize_terminal_status(scan_id, elapsed_wall_seconds=_current_elapsed())
+
+                self._execute_task_with_retry(
+                    scan,
+                    task,
+                    reader,
+                    verifier,
+                    c_index,
+                    elapsed_wall_fn=_current_elapsed,
+                )
+                executed += 1
+                if step_delay_seconds > 0:
+                    time.sleep(step_delay_seconds)
+        except Exception:
+            self.store.update_scan_elapsed(scan_id, _current_elapsed())
+            raise
 
     def _run_concurrent(
         self,
@@ -250,6 +316,7 @@ class MemtwoOrchestrator:
         reader: SnapshotReader,
         verifier: EvidenceVerifier,
         c_index: CMemoryIndex,
+        prior_elapsed: float,
         run_start: float,
         worker_count: int,
         should_pause: Optional[Callable[[], bool]],
@@ -259,6 +326,9 @@ class MemtwoOrchestrator:
         in_flight = 0
         stop_reason_flag = ""  # "" | "paused" | "budget" | "done"
         worker_errors: List[Exception] = []
+
+        def _current_elapsed() -> float:
+            return round(prior_elapsed + max(0.0, time.monotonic() - run_start), 4)
 
         def _worker_loop(worker_idx: int) -> None:
             nonlocal in_flight, stop_reason_flag
@@ -277,8 +347,7 @@ class MemtwoOrchestrator:
                     scan_cur = wstore.get_scan(scan_id)
                     if scan_cur is None:
                         return
-                    # usage.wall_seconds accumulates per-worker task durations (~worker_count * clock time)
-                    elapsed = (scan_cur.usage.wall_seconds / max(1, worker_count)) + (time.monotonic() - run_start)
+                    elapsed = _current_elapsed()
                     if self._is_global_budget_exhausted(scan_cur, elapsed):
                         with cond:
                             if not stop_reason_flag:
@@ -309,7 +378,14 @@ class MemtwoOrchestrator:
                     with cond:
                         in_flight += 1
                     try:
-                        worch._execute_task_with_retry(scan_cur, task, reader, verifier, c_index)
+                        worch._execute_task_with_retry(
+                            scan_cur,
+                            task,
+                            reader,
+                            verifier,
+                            c_index,
+                            elapsed_wall_fn=_current_elapsed,
+                        )
                     except Exception as exc:
                         with cond:
                             worker_errors.append(exc)
@@ -332,19 +408,31 @@ class MemtwoOrchestrator:
         for th in threads:
             th.join()
 
+        final_elapsed = _current_elapsed()
         if worker_errors:
+            self.store.update_scan_elapsed(scan_id, final_elapsed)
             raise worker_errors[0]
 
         if stop_reason_flag == "paused" and self._has_pending_tasks(scan_id):
-            self.store.update_scan_status(scan_id, ScanStatus.PAUSED, StopReason.PAUSED_BY_CALLER)
+            self.store.update_scan_status(
+                scan_id,
+                ScanStatus.PAUSED,
+                StopReason.PAUSED_BY_CALLER,
+                elapsed_wall_seconds=final_elapsed,
+            )
             return self.store.get_scan(scan_id)  # type: ignore[return-value]
 
-        if stop_reason_flag == "budget":
+        if stop_reason_flag == "budget" and self._has_pending_tasks(scan_id):
             self._finalize_unsettled_challenges(scan_id, StopReason.BUDGET_EXHAUSTED)
-            self.store.update_scan_status(scan_id, ScanStatus.BUDGET_EXHAUSTED, StopReason.BUDGET_EXHAUSTED)
+            self.store.update_scan_status(
+                scan_id,
+                ScanStatus.BUDGET_EXHAUSTED,
+                StopReason.BUDGET_EXHAUSTED,
+                elapsed_wall_seconds=final_elapsed,
+            )
             return self.store.get_scan(scan_id)  # type: ignore[return-value]
 
-        return self._finalize_terminal_status(scan_id)
+        return self._finalize_terminal_status(scan_id, elapsed_wall_seconds=final_elapsed)
 
     def _has_pending_tasks(self, scan_id: str) -> bool:
         return any(t.status == TaskStatus.PENDING for t in self.store.get_tasks(scan_id))
@@ -546,6 +634,7 @@ class MemtwoOrchestrator:
         reader: SnapshotReader,
         verifier: EvidenceVerifier,
         c_index: CMemoryIndex,
+        elapsed_wall_fn: Optional[Callable[[], float]] = None,
     ) -> None:
         known_ev_map = self.store.get_evidences(scan.scan_id)
         raw_ev_refs = [known_ev_map[eid] for eid in task.evidence_pointers if eid in known_ev_map]
@@ -692,10 +781,22 @@ class MemtwoOrchestrator:
             task.status = TaskStatus.FAILED
             task.stop_reason = last_result.stop_reason
             task.error_message = "; ".join(last_result.validation_errors)[:800]
-            self.store.commit_task_transaction(scan_id=scan.scan_id, task=task, usage_delta=cumulative_usage)
+            self.store.commit_task_transaction(
+                scan_id=scan.scan_id,
+                task=task,
+                usage_delta=cumulative_usage,
+                elapsed_wall_seconds=elapsed_wall_fn() if elapsed_wall_fn else None,
+            )
             return
 
-        self._process_validated_output(scan, task, last_result.output, cumulative_usage, c_index)
+        self._process_validated_output(
+            scan,
+            task,
+            last_result.output,
+            cumulative_usage,
+            c_index,
+            elapsed_wall_fn=elapsed_wall_fn,
+        )
 
     def _process_validated_output(
         self,
@@ -704,6 +805,7 @@ class MemtwoOrchestrator:
         output: AgentTaskOutput,
         usage_delta: UsageStats,
         c_index: Optional[CMemoryIndex] = None,
+        elapsed_wall_fn: Optional[Callable[[], float]] = None,
     ) -> None:
         sid = scan.scan_id
         evidences: List[EvidenceRecord] = list(output.new_evidences)
@@ -1145,6 +1247,7 @@ class MemtwoOrchestrator:
                     challenges=challenges,
                     findings=findings,
                     new_tasks=new_tasks,
+                    elapsed_wall_seconds=elapsed_wall_fn() if elapsed_wall_fn else None,
                 )
                 return
 
@@ -1393,6 +1496,7 @@ class MemtwoOrchestrator:
             challenges=challenges,
             findings=findings,
             new_tasks=new_tasks,
+            elapsed_wall_seconds=elapsed_wall_fn() if elapsed_wall_fn else None,
         )
 
     # Strictly match explicit allocation-failure / NULL-return OOM contracts, NEVER bare `malloc`/`realloc`!
