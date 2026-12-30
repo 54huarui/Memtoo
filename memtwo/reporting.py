@@ -105,6 +105,8 @@ def build_report_data(
             "avg_prompt_context_tokens": avg_prompt_ctx,
             "max_prompt_context_tokens_used": max_prompt_ctx,
             "prompt_context_cap": scan.budget.max_prompt_context_tokens,
+            "elapsed_wall_seconds": round(float(getattr(scan, "elapsed_wall_seconds", 0.0) or 0.0), 2),
+            "worker_wall_seconds": round(float(scan.usage.wall_seconds or 0.0), 2),
             "unfinished_tasks_count": unfinished_cnt,
         },
         "codewiki": {
@@ -127,6 +129,11 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
     vb = ov["verdict_breakdown"]
     usage = scan["usage"]
     bcfg = scan["build_config"]
+    elapsed_wall = scan.get("elapsed_wall_seconds")
+    if elapsed_wall is None:
+        elapsed_wall = ov.get("elapsed_wall_seconds", 0.0)
+    elapsed_wall_s = round(float(elapsed_wall or 0.0), 2)
+    worker_wall_s = round(float(usage.get("wall_seconds", 0.0) or 0.0), 2)
 
     lines: List[str] = [
         "# Memtwo 内存安全契约与对抗证伪审计报告",
@@ -140,7 +147,7 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
         f"| 构建配置 (`{scan['build_config_id']}`) | Target: `{bcfg.get('target') or 'default'}` · Defines: `{bcfg.get('defines')}` |",
         f"| 执行引擎 | `{scan['adapter_name']}` · 状态 `{scan['status']}` (`{scan['stop_reason']}`) |",
         f"| 单次会话提示词上下文控制 | 平均 `{ov['avg_prompt_context_tokens']}` tok · 峰值 `{ov['max_prompt_context_tokens_used']}` / 上限 `{ov['prompt_context_cap']}` tok |",
-        f"| 累计资源消耗 | 读行 `{usage['lines_read']}` · 调用 `{usage['model_calls']}` · 总 Tokens `{usage['total_tokens']}` · 耗时 `{usage['wall_seconds']}s` |",
+        f"| 累计资源消耗 | 读行 `{usage['lines_read']}` · 调用 `{usage['model_calls']}` · 总 Tokens `{usage['total_tokens']}` · 实际耗时 `{elapsed_wall_s}s` · Worker 累计耗时 `{worker_wall_s}s` |",
         f"| 审计产出统计 | 公理 `{ov['runtime_axioms_count']}` · 焦点单元 `{ov['focus_units_count']}` · 内存契约 `{ov['contracts_count']}` · 扰动挑战 `{ov['challenges_count']}` |",
         f"| 裁决分布 | **已确认漏洞 `{vb['supported_risk']}`** · 待确认 `{vb['to_be_confirmed']}` · 已排除 `{vb['excluded_on_path']}` |",
         "",

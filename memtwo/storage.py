@@ -224,12 +224,46 @@ class SQLiteStore:
         rows = self._conn.execute("SELECT payload_json FROM scans ORDER BY created_at DESC").fetchall()
         return [ScanRecord.model_validate_json(r["payload_json"]) for r in rows]
 
-    def update_scan_status(self, scan_id: str, status: ScanStatus, stop_reason: StopReason = StopReason.NONE) -> None:
-        scan = self.get_scan(scan_id)
-        if scan:
+    def update_scan_status(
+        self,
+        scan_id: str,
+        status: ScanStatus,
+        stop_reason: StopReason = StopReason.NONE,
+        elapsed_wall_seconds: Optional[float] = None,
+    ) -> None:
+        with self._conn:
+            row = self._conn.execute("SELECT payload_json FROM scans WHERE scan_id = ?", (scan_id,)).fetchone()
+            if not row:
+                return
+            scan = ScanRecord.model_validate_json(row["payload_json"])
             scan.status = status
             scan.stop_reason = stop_reason
-            self.upsert_scan(scan)
+            if elapsed_wall_seconds is not None:
+                scan.elapsed_wall_seconds = round(
+                    max(float(scan.elapsed_wall_seconds or 0.0), float(elapsed_wall_seconds)),
+                    4,
+                )
+            scan.updated_at = utc_now_iso()
+            self._conn.execute(
+                "UPDATE scans SET status = ?, stop_reason = ?, payload_json = ?, updated_at = ? WHERE scan_id = ?",
+                (scan.status.value, scan.stop_reason.value, scan.model_dump_json(), scan.updated_at, scan_id),
+            )
+
+    def update_scan_elapsed(self, scan_id: str, elapsed_wall_seconds: float) -> None:
+        with self._conn:
+            row = self._conn.execute("SELECT payload_json FROM scans WHERE scan_id = ?", (scan_id,)).fetchone()
+            if not row:
+                return
+            scan = ScanRecord.model_validate_json(row["payload_json"])
+            next_val = round(max(float(scan.elapsed_wall_seconds or 0.0), float(elapsed_wall_seconds)), 4)
+            if next_val == scan.elapsed_wall_seconds:
+                return
+            scan.elapsed_wall_seconds = next_val
+            scan.updated_at = utc_now_iso()
+            self._conn.execute(
+                "UPDATE scans SET payload_json = ?, updated_at = ? WHERE scan_id = ?",
+                (scan.model_dump_json(), scan.updated_at, scan_id),
+            )
 
     def delete_scan(self, scan_id: str) -> bool:
         if not self.get_scan(scan_id):
@@ -575,6 +609,7 @@ class SQLiteStore:
         challenges: Iterable[PerturbationChallenge] = (),
         findings: Iterable[FindingRecord] = (),
         new_tasks: Iterable[TaskRecord] = (),
+        elapsed_wall_seconds: Optional[float] = None,
     ) -> None:
         with self._conn:
             cur = self._conn.cursor()
@@ -600,6 +635,11 @@ class SQLiteStore:
             if scan_row:
                 scan = ScanRecord.model_validate_json(scan_row["payload_json"])
                 scan.usage.add(usage_delta)
+                if elapsed_wall_seconds is not None:
+                    scan.elapsed_wall_seconds = round(
+                        max(float(scan.elapsed_wall_seconds or 0.0), float(elapsed_wall_seconds)),
+                        4,
+                    )
                 scan.updated_at = utc_now_iso()
                 cur.execute(
                     "UPDATE scans SET payload_json = ?, updated_at = ? WHERE scan_id = ?",

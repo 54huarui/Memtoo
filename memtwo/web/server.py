@@ -854,12 +854,16 @@ def create_app(
 
                 worker_wall = round(float(sc.usage.wall_seconds or 0.0), 2)
                 max_w = max(1, int(getattr(sc.budget, "max_workers", 1) or 1))
-                dt_start = _parse_iso(sc.created_at)
-                dt_end = _parse_iso(sc.updated_at)
-                span_sec = (dt_end - dt_start).total_seconds() if (dt_start and dt_end and dt_end >= dt_start) else 0.0
-                est_clock = round(min(span_sec, worker_wall) if span_sec > 0 else (worker_wall / max_w), 2)
-                if worker_wall > 0 and max_w > 1 and est_clock > (worker_wall / max_w) * 2.5:
-                    est_clock = round(worker_wall / max_w, 2)
+                recorded_elapsed = float(getattr(sc, "elapsed_wall_seconds", 0.0) or 0.0)
+                if recorded_elapsed > 0.0:
+                    est_clock = round(recorded_elapsed, 2)
+                else:
+                    dt_start = _parse_iso(sc.created_at)
+                    dt_end = _parse_iso(sc.updated_at)
+                    span_sec = (dt_end - dt_start).total_seconds() if (dt_start and dt_end and dt_end >= dt_start) else 0.0
+                    est_clock = round(min(span_sec, worker_wall) if span_sec > 0 else (worker_wall / max_w), 2)
+                    if worker_wall > 0 and max_w > 1 and est_clock > (worker_wall / max_w) * 2.5:
+                        est_clock = round(worker_wall / max_w, 2)
 
                 totals["prompt_tokens"] += sc.usage.prompt_tokens
                 totals["completion_tokens"] += sc.usage.completion_tokens

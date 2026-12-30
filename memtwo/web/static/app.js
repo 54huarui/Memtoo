@@ -257,7 +257,7 @@ function computeDetailFingerprint(d) {
   const ov = d.overview || {};
   const tSig = (d.tasks || []).map((t) => `${t.task_id}:${t.status}:${t.attempt_count}`).join("|");
   const fSig = (d.findings || []).map((f) => `${f.finding_id}:${f.verdict}:${f.vuln_report ? f.vuln_report.updated_at : "0"}:${f.human_review ? f.human_review.status : ""}`).join("|");
-  return [sc.scan_id, sc.status, String(d.worker_active), ov.contracts_count, ov.challenges_count, tSig, fSig].join("::");
+  return [sc.scan_id, sc.status, String(d.worker_active), String(sc.elapsed_wall_seconds || 0), ov.contracts_count, ov.challenges_count, tSig, fSig].join("::");
 }
 
 function captureScrolls() {
@@ -1524,12 +1524,18 @@ function renderOverviewView(root) {
   const builderRole = roles.find((r) => r.role === "BUILDER") || { tasks_completed: 0, tasks_total: 0 };
   const workerWall = Number(u.wall_seconds || totalRoleWall || 0);
   const maxW = Math.max(1, Number(b.max_workers || 1));
-  const tStart = sc.created_at ? Date.parse(sc.created_at) : NaN;
-  const tEnd = sc.updated_at ? Date.parse(sc.updated_at) : NaN;
-  const spanSec = !Number.isNaN(tStart) && !Number.isNaN(tEnd) && tEnd >= tStart ? (tEnd - tStart) / 1000 : 0;
-  let elapsedWall = spanSec > 0 ? Math.min(spanSec, workerWall) : workerWall / maxW;
-  if (workerWall > 0 && maxW > 1 && elapsedWall > (workerWall / maxW) * 2.5) {
-    elapsedWall = workerWall / maxW;
+  const recordedElapsed = Number(sc.elapsed_wall_seconds || 0);
+  let elapsedWall;
+  if (recordedElapsed > 0) {
+    elapsedWall = recordedElapsed;
+  } else {
+    const tStart = sc.created_at ? Date.parse(sc.created_at) : NaN;
+    const tEnd = sc.updated_at ? Date.parse(sc.updated_at) : NaN;
+    const spanSec = !Number.isNaN(tStart) && !Number.isNaN(tEnd) && tEnd >= tStart ? (tEnd - tStart) / 1000 : 0;
+    elapsedWall = spanSec > 0 ? Math.min(spanSec, workerWall) : workerWall / maxW;
+    if (workerWall > 0 && maxW > 1 && elapsedWall > (workerWall / maxW) * 2.5) {
+      elapsedWall = workerWall / maxW;
+    }
   }
 
   const totalCalls = Number(u.model_calls || totalRoleCalls || 0);
