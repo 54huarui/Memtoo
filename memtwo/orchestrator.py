@@ -51,7 +51,7 @@ from memtwo.models import (
 )
 from memtwo.prompts import build_role_prompts
 from memtwo.snapshot import EvidenceVerifier, SnapshotAccessError, SnapshotReader
-from memtwo.storage import SQLiteStore
+from memtwo.storage import DuplicateScanError, SQLiteStore
 from memtwo.taxonomy import normalize_invariant_focus
 from memtwo.toolbelt import MemoryToolbelt
 
@@ -97,47 +97,57 @@ class MemtwoOrchestrator:
         bdg = budget or BudgetSpec()
         norm_focus = normalize_invariant_focus(invariant_focus)
 
+        explicit_sid = scan_id.strip() if isinstance(scan_id, str) and scan_id.strip() else None
+        if explicit_sid and self.store.get_scan(explicit_sid) is not None:
+            raise DuplicateScanError(explicit_sid)
+
         reader = SnapshotReader(resolved_repo, commit_ref=commit_ref, scope=sc)
         c_index = CMemoryIndex(reader)
         structural_signals = c_index.summarize_runtime_signals()
 
-        sid = scan_id or f"scan_{reader.git_commit[:8]}_{bcfg.config_id}_{uuid.uuid4().hex[:6]}"
-        scan = ScanRecord(
-            scan_id=sid,
-            repo_id=resolved_repo.name,
-            repo_path=str(resolved_repo),
-            git_commit=reader.git_commit,
-            build_config_id=bcfg.config_id,
-            build_config=bcfg,
-            scope=sc,
-            budget=bdg,
-            adapter_name=self.adapter.name,
-            invariant_focus=norm_focus,
-            status=ScanStatus.RUNNING,
-        )
-        self.store.upsert_scan(scan)
-
-        scout_task = TaskRecord(
-            scan_id=sid,
-            task_type=TaskType.SCOUT_AXIOMS,
-            role="SCOUT",
-            target_id="repository_root",
-            question=(
-                f"Map runtime memory axioms (allocators, OOM/longjmp bailouts, request vs worker-global lifetimes, "
-                f"cleanup hooks, and trust carrier structs) in `{resolved_repo.name}` and select top memory-critical FocusUnits."
-            ),
-            context_payload={
-                "structural_signals": structural_signals,
-                "invariant_focus": norm_focus,
-                "max_focus_units": bdg.max_focus_units,
-            },
-            budget=bdg,
-            priority=10,
-            max_attempts=bdg.max_task_attempts,
-        )
-        scout_task.ensure_id(sid)
-        self.store.enqueue_task(scout_task)
-        return scan
+        max_attempts = 1 if explicit_sid else 5
+        sid = explicit_sid or ""
+        for _ in range(max_attempts):
+            sid = explicit_sid or f"scan_{reader.git_commit[:8]}_{bcfg.config_id}_{uuid.uuid4().hex[:6]}"
+            scan = ScanRecord(
+                scan_id=sid,
+                repo_id=resolved_repo.name,
+                repo_path=str(resolved_repo),
+                git_commit=reader.git_commit,
+                build_config_id=bcfg.config_id,
+                build_config=bcfg,
+                scope=sc,
+                budget=bdg,
+                adapter_name=self.adapter.name,
+                invariant_focus=norm_focus,
+                status=ScanStatus.RUNNING,
+            )
+            scout_task = TaskRecord(
+                scan_id=sid,
+                task_type=TaskType.SCOUT_AXIOMS,
+                role="SCOUT",
+                target_id="repository_root",
+                question=(
+                    f"Map runtime memory axioms (allocators, OOM/longjmp bailouts, request vs worker-global lifetimes, "
+                    f"cleanup hooks, and trust carrier structs) in `{resolved_repo.name}` and select top memory-critical FocusUnits."
+                ),
+                context_payload={
+                    "structural_signals": structural_signals,
+                    "invariant_focus": norm_focus,
+                    "max_focus_units": bdg.max_focus_units,
+                },
+                budget=bdg,
+                priority=10,
+                max_attempts=bdg.max_task_attempts,
+            )
+            scout_task.ensure_id(sid)
+            try:
+                self.store.insert_scan(scan, initial_task=scout_task)
+                return scan
+            except DuplicateScanError:
+                if explicit_sid:
+                    raise
+        raise DuplicateScanError(sid)
 
     def run(
         self,

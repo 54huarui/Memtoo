@@ -15,7 +15,7 @@ from memtwo.models import BudgetSpec, BuildConfigSpec, ScanScope
 from memtwo.orchestrator import MemtwoOrchestrator
 from memtwo.report_i18n import translate_vuln_report
 from memtwo.reporting import build_report_data, render_markdown_report
-from memtwo.storage import SQLiteStore
+from memtwo.storage import DuplicateScanError, SQLiteStore
 from memtwo.web.server import ApiSettingsStore, create_app
 
 
@@ -143,15 +143,21 @@ def scan_cmd(
     store = SQLiteStore(db)
     try:
         orch = MemtwoOrchestrator(store=store, adapter=rt_adapter, transcript_dir=transcript_dir)
-        scan = orch.create_scan(
-            repo_path=repo,
-            commit_ref=commit,
-            build_config=bcfg,
-            scope=scope,
-            budget=budget,
-            scan_id=scan_id,
-            invariant_focus=list(dimensions) if dimensions else ["all"],
-        )
+        try:
+            scan = orch.create_scan(
+                repo_path=repo,
+                commit_ref=commit,
+                build_config=bcfg,
+                scope=scope,
+                budget=budget,
+                scan_id=scan_id,
+                invariant_focus=list(dimensions) if dimensions else ["all"],
+            )
+        except DuplicateScanError as exc:
+            raise click.ClickException(
+                f"Scan ID `{exc.scan_id}` already exists in `{db}`. "
+                f"Use a different `--scan-id` for a new scan, or run `memtwo resume --db {db} --scan-id {exc.scan_id}` to resume the existing scan."
+            ) from exc
         click.echo(
             f"[Memtwo] Created scan `{scan.scan_id}` @ `{scan.git_commit[:12]}` "
             f"(adapter=`{rt_adapter.name}`, prompt_cap={budget.max_prompt_context_tokens} tok)"

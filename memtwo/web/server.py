@@ -37,7 +37,7 @@ from memtwo.orchestrator import MemtwoOrchestrator
 from memtwo.report_i18n import TranslationError, translate_vuln_report
 from memtwo.reporting import build_report_data, render_markdown_report
 from memtwo.snapshot import SnapshotAccessError, SnapshotReader
-from memtwo.storage import SQLiteStore
+from memtwo.storage import DuplicateScanError, SQLiteStore
 from memtwo.taxonomy import INVARIANT_DIMENSIONS_META, PERTURBATION_LABELS_ZH, normalize_invariant_focus
 
 
@@ -987,6 +987,8 @@ def create_app(
                     scan_id=req.scan_id,
                     invariant_focus=normalize_invariant_focus(req.invariant_focus),
                 )
+            except DuplicateScanError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             except SnapshotAccessError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         finally:
