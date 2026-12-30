@@ -48,6 +48,7 @@ from memtwo.models import (
     Verdict,
     WikiCard,
     WitnessStep,
+    sanitize_base_url,
 )
 from memtwo.prompts import build_role_prompts
 from memtwo.snapshot import EvidenceVerifier, SnapshotAccessError, SnapshotReader
@@ -119,6 +120,9 @@ class MemtwoOrchestrator:
                 scope=sc,
                 budget=bdg,
                 adapter_name=self.adapter.name,
+                adapter_provider=str(getattr(self.adapter, "provider", "") or "").strip(),
+                adapter_model=str(getattr(self.adapter, "model", "") or "").strip(),
+                adapter_base_url=sanitize_base_url(getattr(self.adapter, "base_url", "") or ""),
                 invariant_focus=norm_focus,
                 status=ScanStatus.RUNNING,
             )
