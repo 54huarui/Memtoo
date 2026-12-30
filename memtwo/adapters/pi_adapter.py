@@ -22,6 +22,7 @@ from memtwo.adapters.base import (
 from memtwo.adapters.llm_adapter import dispatch_tool_call
 from memtwo.models import AgentTaskInput, AgentTaskOutput, StopReason, UsageStats
 from memtwo.prompts import build_role_prompts
+from memtwo.runtime_assets import get_pi_extension_path
 from memtwo.snapshot import EvidenceVerifier
 from memtwo.toolbelt import MemoryToolbelt
 
@@ -117,7 +118,7 @@ class PiAgentAdapter(AgentAdapter):
         self.provider = provider or os.environ.get("MEMTWO_PI_PROVIDER")
         self.model = model or os.environ.get("MEMTWO_PI_MODEL")
         self.mode = mode if mode in {"rpc", "json"} else "rpc"
-        default_ext = Path(__file__).resolve().parents[2] / "extensions" / "memtwo_pi_tools.ts"
+        default_ext = get_pi_extension_path()
         self.extension_path = Path(extension_path) if extension_path else default_ext
         self.timeout_seconds = timeout_seconds
         self.extra_env = dict(extra_env or {})
