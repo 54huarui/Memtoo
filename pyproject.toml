@@ -23,8 +23,25 @@ dependencies = [
 [project.scripts]
 memtwo = "memtwo.cli:main"
 
+[tool.setuptools]
+include-package-data = false
+packages = [
+    "memtwo",
+    "memtwo.adapters",
+    "memtwo.web",
+    "memtwo._bundled_configs",
+    "memtwo._bundled_extensions",
+]
+
+[tool.setuptools.package-dir]
+"memtwo" = "memtwo"
+"memtwo._bundled_configs" = "configs"
+"memtwo._bundled_extensions" = "extensions"
+
+[tool.setuptools.package-data]
+"memtwo.web" = ["static/*"]
+"memtwo._bundled_configs" = ["*.json"]
+"memtwo._bundled_extensions" = ["*.ts"]
+
 [tool.setuptools.dynamic]
 version = {attr = "memtwo.__version__"}
-
-[tool.setuptools.packages.find]
-include = ["memtwo*"]

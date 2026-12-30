@@ -38,6 +38,7 @@ from memtwo.models import (
 from memtwo.orchestrator import MemtwoOrchestrator
 from memtwo.report_i18n import TranslationError, translate_vuln_report
 from memtwo.reporting import build_report_data, render_markdown_report
+from memtwo.runtime_assets import get_configs_dir, get_web_static_dir
 from memtwo.snapshot import SnapshotAccessError, SnapshotReader
 from memtwo.storage import DuplicateScanError, SQLiteStore
 from memtwo.taxonomy import INVARIANT_DIMENSIONS_META, PERTURBATION_LABELS_ZH, normalize_invariant_focus
@@ -583,9 +584,8 @@ def create_app(
     settings_store = ApiSettingsStore(base_data / "api_settings.json")
     bg_mgr = BackgroundScanManager(db_path=resolved_db, transcript_dir=transcript_dir)
 
-    project_root = Path(__file__).resolve().parents[2]
-    configs_dir = project_root / "configs"
-    static_dir = Path(__file__).resolve().parent / "static"
+    configs_dir = get_configs_dir()
+    static_dir = get_web_static_dir()
 
     app = FastAPI(title="Memtwo Memory Safety AI Platform", version=__version__)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
