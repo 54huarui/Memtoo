@@ -171,9 +171,12 @@ html, body {
 .nav-right { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 
 @media (max-width: 1260px) {
-  .brand-tag { display: none; }
   .nav-btn { padding: 5px 9px; font-size: 12px; }
   .scan-picker-wrap { flex: 0 1 190px; }
+}
+
+@media (max-width: 780px) {
+  .brand .brand-tag { display: none; }
 }
 
 @media (max-width: 1060px) {

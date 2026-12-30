@@ -209,10 +209,40 @@ function taskStatusMeta(status) {
   return { cls: "", color: "var(--text-muted)", text: status || "空闲", icon: ICONS.clock };
 }
 
+function formatVersionTag(version) {
+  const raw = String(version || "").trim();
+  if (!raw) return "";
+  return /^[vV]/.test(raw) ? raw : `v${raw}`;
+}
+
+function applyProductVersion() {
+  const meta = state.meta || {};
+  const tag = formatVersionTag(meta.version);
+  const product = String(meta.product || "Memtwo").trim() || "Memtwo";
+  const badge = document.getElementById("brandVersion");
+  if (badge) {
+    if (tag) {
+      badge.textContent = tag;
+      badge.style.display = "";
+      badge.title = `${product} ${tag}`;
+    } else {
+      badge.style.display = "none";
+    }
+  }
+  const brand = document.querySelector(".brand");
+  if (brand && tag) {
+    brand.title = `${product} ${tag} · CEGAR Memory Safety Audit`;
+  }
+  if (tag) {
+    document.title = `${product} ${tag}`;
+  }
+}
+
 async function boot() {
   bindNavbarAndModal();
   try {
     state.meta = await api("/api/meta");
+    applyProductVersion();
     state.settings = state.meta.settings;
     if (state.settings && state.settings.max_prompt_context_tokens) {
       document.getElementById("inpPromptCap").value = state.settings.max_prompt_context_tokens;
@@ -1958,11 +1988,16 @@ function renderOverviewView(root) {
 async function renderApiView(root) {
   const cfg = (state.settings = await api("/api/settings"));
   const needsModel = cfg.adapter === "llm-agent" || cfg.adapter === "pi";
+  const versionTag = formatVersionTag(state.meta && state.meta.version);
+  const productName = (state.meta && state.meta.product) || "Memtwo";
 
   root.innerHTML = `
     <div class="settings-wrap">
       <div class="settings-card">
-        <h2 class="settings-title" style="margin-bottom:16px;">API 与上下文配置</h2>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px;">
+          <h2 class="settings-title" style="margin:0;">API 与上下文配置</h2>
+          ${versionTag ? `<span id="settingsVersion" class="brand-tag" title="当前运行版本">${esc(productName)} ${esc(versionTag)}</span>` : ""}
+        </div>
 
         <div class="form-grid">
           <div class="field">

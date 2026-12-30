@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "memtwo"
-version = "1.0.0"
+dynamic = ["version"]
 description = "Memtwo: Assume-Guarantee & CEGAR Multi-Agent Memory Safety Auditing Platform with Living CodeWiki"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -22,6 +22,9 @@ dependencies = [
 
 [project.scripts]
 memtwo = "memtwo.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "memtwo.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["memtwo*"]

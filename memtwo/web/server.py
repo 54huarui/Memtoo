@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from memtwo import __version__
 from memtwo.adapters import AgentAdapter, NativeLLMAdapter, PiAgentAdapter
 from memtwo.models import (
     BudgetSpec,
@@ -586,7 +587,7 @@ def create_app(
     configs_dir = project_root / "configs"
     static_dir = Path(__file__).resolve().parent / "static"
 
-    app = FastAPI(title="Memtwo Memory Safety AI Platform", version="1.0.0")
+    app = FastAPI(title="Memtwo Memory Safety AI Platform", version=__version__)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
@@ -625,7 +626,7 @@ def create_app(
     def get_meta() -> Dict[str, Any]:
         return {
             "product": "Memtwo",
-            "version": "1.0.0",
+            "version": __version__,
             "invariant_dimensions": list(INVARIANT_DIMENSIONS_META.values()),
             "perturbation_labels": PERTURBATION_LABELS_ZH,
             "preset_build_configs": _load_presets(),
