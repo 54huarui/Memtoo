@@ -10,6 +10,7 @@ import click
 import uvicorn
 import yaml
 
+from memtwo import __version__
 from memtwo.adapters import AgentAdapter, NativeLLMAdapter, PiAgentAdapter
 from memtwo.models import BudgetSpec, BuildConfigSpec, ScanScope
 from memtwo.orchestrator import MemtwoOrchestrator
@@ -62,6 +63,7 @@ def _create_cli_adapter(
 
 
 @click.group()
+@click.version_option(__version__, "-V", "--version", prog_name="Memtwo", message="%(prog)s v%(version)s")
 def main() -> None:
     """Memtwo: Assume-Guarantee & CEGAR Multi-Agent Memory Safety Platform."""
 
