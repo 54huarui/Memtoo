@@ -31,6 +31,7 @@ from memtwo.models import (
     ScanScope,
     TaskStatus,
     TaskType,
+    sanitize_base_url,
     utc_now_iso,
 )
 from memtwo.orchestrator import MemtwoOrchestrator
@@ -140,6 +141,7 @@ class CreateScanRequest(BaseModel):
     adapter: Optional[str] = None
     provider: Optional[str] = None
     model: Optional[str] = None
+    base_url: Optional[str] = None
     budget: BudgetSpec = Field(default_factory=BudgetSpec)
     max_tasks: Optional[int] = None
     step_delay_ms: int = 0
@@ -148,6 +150,9 @@ class CreateScanRequest(BaseModel):
 
 class ResumeScanRequest(BaseModel):
     adapter: Optional[str] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    base_url: Optional[str] = None
     max_tasks: Optional[int] = None
     step_delay_ms: int = 0
     run_sync: bool = False
@@ -186,23 +191,38 @@ def _make_adapter(
     adapter_name: Optional[str] = None,
     provider: Optional[str] = None,
     model: Optional[str] = None,
+    base_url: Optional[str] = None,
 ) -> AgentAdapter:
     cfg = settings_store.load()
     norm = (adapter_name or cfg.adapter or "llm-agent").strip().lower()
+    eff_provider = (provider or cfg.provider or "").strip()
+    same_provider = not eff_provider or eff_provider.lower() == (cfg.provider or "").strip().lower()
+    eff_model = (model or (cfg.model if same_provider else "") or "").strip()
+    eff_base_url = (
+        base_url.strip()
+        if (base_url is not None and base_url.strip())
+        else (cfg.base_url if same_provider else "")
+    )
     if norm == "pi":
         cmd = cfg.pi_bin.split() if cfg.pi_bin else None
+        pi_env = settings_store.build_pi_env() if same_provider else {}
+        if eff_base_url:
+            clean_url = eff_base_url.rstrip("/")
+            pi_env["OPENAI_BASE_URL"] = clean_url
+            pi_env["ANTHROPIC_BASE_URL"] = clean_url
         return PiAgentAdapter(
             pi_command=cmd,
-            provider=provider or cfg.provider,
-            model=model or cfg.model,
+            provider=eff_provider or None,
+            model=eff_model or None,
+            base_url=eff_base_url or None,
             mode=cfg.pi_mode or "rpc",
-            extra_env=settings_store.build_pi_env(),
+            extra_env=pi_env,
         )
     return NativeLLMAdapter(
-        provider=provider or cfg.provider,
-        model=model or cfg.model,
-        api_key=cfg.api_key,
-        base_url=cfg.base_url,
+        provider=eff_provider,
+        model=eff_model,
+        api_key=cfg.api_key if same_provider else "",
+        base_url=eff_base_url,
     )
 
 
@@ -971,7 +991,7 @@ def create_app(
         if budget.max_session_context_tokens <= 0:
             budget.max_session_context_tokens = saved_cfg.max_session_context_tokens
 
-        adapter = _make_adapter(settings_store, req.adapter, req.provider, req.model)
+        adapter = _make_adapter(settings_store, req.adapter, req.provider, req.model, req.base_url)
         scope = ScanScope(include_prefixes=req.include_prefixes) if req.include_prefixes else ScanScope()
 
         store = _open_store()
@@ -1092,7 +1112,29 @@ def create_app(
             scan = store.get_scan(scan_id)
             if not scan:
                 raise HTTPException(status_code=404, detail="Scan not found.")
-            adapter = _make_adapter(settings_store, req.adapter or scan.adapter_name)
+            saved_provider = (scan.adapter_provider or "").strip()
+            saved_model = (scan.adapter_model or "").strip()
+            saved_base_url = sanitize_base_url(scan.adapter_base_url)
+            provider_override = req.provider.strip() if isinstance(req.provider, str) and req.provider.strip() else None
+            model_override = req.model.strip() if isinstance(req.model, str) and req.model.strip() else None
+            base_url_override = req.base_url.strip() if isinstance(req.base_url, str) and req.base_url.strip() else None
+            provider_changed = bool(
+                provider_override and saved_provider and provider_override.lower() != saved_provider.lower()
+            )
+            eff_provider = provider_override or saved_provider or None
+            eff_model = model_override or saved_model or None
+            eff_base_url = (
+                base_url_override
+                if base_url_override is not None
+                else (None if provider_changed else (saved_base_url or None))
+            )
+            adapter = _make_adapter(
+                settings_store,
+                req.adapter or scan.adapter_name,
+                provider=eff_provider,
+                model=eff_model,
+                base_url=eff_base_url,
+            )
         finally:
             store.close()
         bg_mgr.launch(
@@ -1103,7 +1145,14 @@ def create_app(
             run_sync=req.run_sync,
         )
         _invalidate_caches(scan_id)
-        return {"ok": True, "scan_id": scan_id}
+        return {
+            "ok": True,
+            "scan_id": scan_id,
+            "adapter": adapter.name,
+            "provider": str(getattr(adapter, "provider", "") or ""),
+            "model": str(getattr(adapter, "model", "") or ""),
+            "base_url": sanitize_base_url(getattr(adapter, "base_url", "") or ""),
+        }
 
     @app.get("/api/scans/{scan_id}/source")
     def get_pinned_source(

@@ -107,6 +107,7 @@ class PiAgentAdapter(AgentAdapter):
         pi_command: Optional[List[str]] = None,
         provider: Optional[str] = None,
         model: Optional[str] = None,
+        base_url: Optional[str] = None,
         mode: str = "rpc",
         extension_path: Optional[str | Path] = None,
         timeout_seconds: float = 480.0,
@@ -120,6 +121,17 @@ class PiAgentAdapter(AgentAdapter):
         self.extension_path = Path(extension_path) if extension_path else default_ext
         self.timeout_seconds = timeout_seconds
         self.extra_env = dict(extra_env or {})
+        eff_base = (
+            base_url
+            or self.extra_env.get("OPENAI_BASE_URL")
+            or self.extra_env.get("ANTHROPIC_BASE_URL")
+            or ""
+        ).strip().rstrip("/")
+        self.base_url = eff_base
+        if base_url and base_url.strip():
+            clean_url = base_url.strip().rstrip("/")
+            self.extra_env["OPENAI_BASE_URL"] = clean_url
+            self.extra_env["ANTHROPIC_BASE_URL"] = clean_url
 
     @staticmethod
     def _discover_pi_command() -> List[str]:

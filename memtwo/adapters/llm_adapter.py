@@ -307,6 +307,8 @@ class NativeLLMAdapter(AgentAdapter):
 
     @staticmethod
     def _discover_env_key(provider: str) -> str:
+        if provider == "ollama":
+            return os.environ.get("OLLAMA_API_KEY", "")
         if provider == "anthropic":
             return os.environ.get("ANTHROPIC_API_KEY", "")
         if provider == "google":

@@ -9,8 +9,46 @@ import json
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+_SENSITIVE_QUERY_KEYS = ("key", "token", "secret", "pass", "pwd", "auth", "cred", "sig", "bearer")
+
+
+def sanitize_base_url(url: Optional[str]) -> str:
+    """Normalize a service base URL while stripping userinfo and credential-like query parameters."""
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parts = urlsplit(raw)
+    except Exception:
+        return raw.rstrip("/")
+    if not parts.scheme or not parts.netloc:
+        return raw.rstrip("/")
+
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    clean_netloc = f"{host}:{port}" if port is not None else host
+    clean_path = parts.path.rstrip("/")
+
+    clean_query = ""
+    if parts.query:
+        kept = [
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if not any(tok in k.lower() for tok in _SENSITIVE_QUERY_KEYS)
+        ]
+        clean_query = urlencode(kept)
+
+    return urlunsplit((parts.scheme, clean_netloc, clean_path, clean_query, "")).rstrip("/")
 
 
 def utc_now_iso() -> str:
@@ -249,11 +287,19 @@ class ScanRecord(BaseModel):
     usage: UsageStats = Field(default_factory=UsageStats)
     elapsed_wall_seconds: float = 0.0
     adapter_name: str = "llm-agent"
+    adapter_provider: str = ""
+    adapter_model: str = ""
+    adapter_base_url: str = ""
     invariant_focus: List[str] = Field(default_factory=lambda: ["all"])
     status: ScanStatus = ScanStatus.RUNNING
     stop_reason: StopReason = StopReason.NONE
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
+
+    @field_validator("adapter_base_url", mode="before")
+    @classmethod
+    def _sanitize_adapter_base_url(cls, v: Any) -> str:
+        return sanitize_base_url(v)
 
 
 class EvidenceRecord(BaseModel):
