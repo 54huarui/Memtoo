@@ -1826,11 +1826,25 @@ class MemtwoOrchestrator:
             target_id=challenge.challenge_id,
             question=(
                 f"Generate a clear, self-contained bilingual HackerOne report for confirmed `{finding.cwe_id}` "
-                f"(`{challenge.perturbation_kind.value}`) in `{finding.primary_symbol}` (`{finding.primary_file}:{finding.primary_line}`).{suffix}"
+                f"(`{challenge.perturbation_kind.value}`) in `{finding.primary_symbol}` (`{finding.primary_file}:{finding.primary_line}`). "
+                "STRICT ZERO-NEW-FACTS: treat `finding.arbiter_rationale`, `finding.unresolved_conditions`, and the prefetched "
+                "source windows as the sole sources of truth; do NOT add unverified side effects or dead-code execution claims, "
+                "do NOT inflate conditional/layout-dependent crashes into guaranteed triggers, only perform minimal reads if a "
+                f"critical citation line is missing, and submit promptly.{suffix}"
             ),
             evidence_pointers=list(finding.supporting_evidence_ids[:6]),
             context_payload={
                 "repo_id": scan.repo_id,
+                "verified_fact_boundary": {
+                    "source_of_truth": [
+                        "finding.arbiter_rationale",
+                        "finding.unresolved_conditions",
+                        "prefetched_source_windows",
+                    ],
+                    "unresolved_conditions": list(finding.unresolved_conditions),
+                    "zero_new_facts": True,
+                    "extra_reads_policy": "minimal_missing_citations_only",
+                },
                 "contract": contract.model_dump(),
                 "challenge": challenge.model_dump(),
                 "finding": finding.model_dump(),
