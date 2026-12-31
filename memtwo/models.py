@@ -184,7 +184,7 @@ class BudgetSpec(BaseModel):
     falsifier_max_model_calls: int = 36
     refiner_max_model_calls: int = 24
     arbiter_max_model_calls: int = 24
-    reporter_max_model_calls: int = 14
+    reporter_max_model_calls: int = 4  # Tightened to prevent multi-turn free source exploration / fact fabrication
     max_pivot_tasks: int = 16  # Hard scan-wide cap on automatic P1 pivot_followup tasks
     max_prompt_context_tokens: int = 10000  # Initial Turn-1 prompt cap (<=5.5k metadata envelope + zero-round-trip prefetched source)
     max_session_context_tokens: int = 128000  # Single-worker runtime context ceiling (78% high-watermark hysteresis compaction, 100% hard cap)

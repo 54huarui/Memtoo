@@ -284,7 +284,7 @@ class TestCoverageParserAndBrakes(unittest.TestCase):
         self.assertEqual(b.max_calls_for_role("FALSIFIER"), 36)
         self.assertEqual(b.max_calls_for_role("REFINER"), 24)
         self.assertEqual(b.max_calls_for_role("ARBITER"), 24)
-        self.assertEqual(b.max_calls_for_role("REPORTER"), 14)
+        self.assertEqual(b.max_calls_for_role("REPORTER"), 4)
         self.assertEqual(b.max_session_context_tokens, 128000)
         small_b = BudgetSpec(task_max_model_calls=10)
         self.assertEqual(small_b.max_calls_for_role("BUILDER"), 10)
