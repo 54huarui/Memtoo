@@ -8,8 +8,9 @@ Every prompt is engineered to:
 
 from __future__ import annotations
 
+import copy
 import json
-from typing import Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 from memtwo.context_budget import estimate_tokens, truncate_to_token_budget
 from memtwo.models import AgentTaskInput
@@ -140,6 +141,268 @@ ROLE_OUTPUT_SCHEMAS: Dict[str, str] = {
 }
 
 
+_PROTECTED_JSON_KEYS = frozenset(
+    {
+        "scan_id",
+        "task_id",
+        "unit_id",
+        "contract_id",
+        "challenge_id",
+        "finding_id",
+        "evidence_id",
+        "role",
+        "status",
+        "verdict",
+        "arbiter_verdict",
+        "preliminary_verdict",
+        "refinement_stance",
+        "dimension",
+        "perturbation_kind",
+        "attack_track",
+        "cwe_id",
+        "file_path",
+        "primary_file",
+        "root_cause_file",
+        "symbol",
+        "subject_symbol",
+        "primary_symbol",
+        "root_cause_symbol",
+        "line",
+        "primary_line",
+        "root_cause_line",
+        "start_line",
+        "end_line",
+        "step_index",
+        "phase",
+        "repo_id",
+    }
+)
+
+_ROLE_CTX_KEEP_PRIORITY: Dict[str, int] = {
+    "finding": 100,
+    "challenge": 90,
+    "refinement": 80,
+    "contract": 70,
+    "contracts": 70,
+    "focus_unit": 60,
+    "attack_track": 50,
+    "invariant_focus": 40,
+    "repo_id": 35,
+}
+
+
+def _shrink_witness_steps_for_envelope(
+    steps: List[Any],
+    max_str_tokens: int,
+    max_list_items: int,
+) -> List[Any]:
+    """Shrinks a witness_steps list while keeping entry + omission range + terminal sink."""
+    total = len(steps)
+    if total <= max_list_items or max_list_items < 3:
+        keep_n = max(1, max_list_items)
+        kept = steps[-keep_n:] if total > keep_n else steps
+        return [_shrink_json_value(item, max_str_tokens, max_list_items) for item in kept]
+
+    # Reserve 1 slot for the explicit omission notice; bias kept slots toward the terminal sink.
+    avail_real = max_list_items - 1
+    head_count = max(1, avail_real // 3)
+    tail_count = max(1, avail_real - head_count)
+    if head_count + tail_count >= total:
+        return [_shrink_json_value(item, max_str_tokens, max_list_items) for item in steps]
+
+    omitted = steps[head_count : total - tail_count]
+    start_pos = head_count + 1
+    end_pos = total - tail_count
+    first_idx = omitted[0].get("step_index") if isinstance(omitted[0], dict) else None
+    last_idx = omitted[-1].get("step_index") if isinstance(omitted[-1], dict) else None
+    s_lbl = first_idx if isinstance(first_idx, int) else start_pos
+    e_lbl = last_idx if isinstance(last_idx, int) else end_pos
+    range_str = f"step {s_lbl} of {total}" if s_lbl == e_lbl else f"steps {s_lbl}-{e_lbl} of {total}"
+
+    marker = {
+        "omitted": True,
+        "phase": "omitted",
+        "omitted_count": len(omitted),
+        "omitted_step_range": range_str,
+        "total_steps": total,
+    }
+    head_out = [_shrink_json_value(item, max_str_tokens, max_list_items) for item in steps[:head_count]]
+    tail_out = [_shrink_json_value(item, max_str_tokens, max_list_items) for item in steps[-tail_count:]]
+    return head_out + [marker] + tail_out
+
+
+def _shrink_json_value(
+    val: Any,
+    max_str_tokens: int,
+    max_list_items: int,
+    key_name: str = "",
+) -> Any:
+    """Recursively shrinks a JSON-compatible value without breaking JSON structure."""
+    if isinstance(val, str):
+        if key_name in _PROTECTED_JSON_KEYS and estimate_tokens(val) <= max(40, max_str_tokens):
+            return val
+        return truncate_to_token_budget(val, max_str_tokens)
+    if isinstance(val, list):
+        if key_name == "witness_steps":
+            return _shrink_witness_steps_for_envelope(val, max_str_tokens, max_list_items)
+        sliced = val[:max_list_items] if len(val) > max_list_items else val
+        return [_shrink_json_value(item, max_str_tokens, max_list_items) for item in sliced]
+    if isinstance(val, dict):
+        return {
+            str(k): _shrink_json_value(v, max_str_tokens, max_list_items, key_name=str(k))
+            for k, v in val.items()
+        }
+    return val
+
+
+def _fit_envelope_json(envelope: Dict[str, Any], max_tokens: int) -> str:
+    """Serializes `envelope` to valid, parseable JSON within `max_tokens`.
+
+    1. Uses full indented JSON when it fits within `max_tokens`.
+    2. Falls back to lossless compact JSON (no whitespace) before dropping any data.
+    3. If budget is genuinely insufficient, trims tool-recoverable sections first
+       (`codewiki_relevant_cards`, `prior_evidences`, `codewiki_runtime_axioms`) and then
+       progressively shrinks `role_context` while ALWAYS emitting parseable JSON.
+    """
+    pretty = json.dumps(envelope, ensure_ascii=False, indent=2, default=str)
+    if estimate_tokens(pretty) <= max_tokens:
+        return pretty
+
+    def _dump(obj: Dict[str, Any]) -> str:
+        return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str)
+
+    def _fits(obj: Dict[str, Any]) -> bool:
+        return estimate_tokens(_dump(obj)) <= max_tokens
+
+    compact = _dump(envelope)
+    if estimate_tokens(compact) <= max_tokens:
+        return compact
+
+    working: Dict[str, Any] = copy.deepcopy(envelope)
+    trimmed_sections: List[str] = []
+
+    def _mark(section: str) -> None:
+        if section not in trimmed_sections:
+            trimmed_sections.append(section)
+
+    def _finalize(obj: Dict[str, Any]) -> str:
+        if trimmed_sections:
+            candidate = dict(obj)
+            candidate["_context_trimmed"] = True
+            candidate["_context_trim_notice"] = (
+                f"Trimmed {', '.join(trimmed_sections)} to fit prompt budget; query tools for details."
+            )
+            if _fits(candidate):
+                return _dump(candidate)
+            candidate.pop("_context_trim_notice", None)
+            if _fits(candidate):
+                return _dump(candidate)
+        return _dump(obj)
+
+    # Stage 2a: Trim tool-recoverable Wiki cards (lowest relevance first)
+    cards = working.get("codewiki_relevant_cards")
+    if isinstance(cards, list) and cards:
+        while cards and not _fits(working):
+            cards.pop()
+            _mark("codewiki_relevant_cards")
+        if _fits(working):
+            return _finalize(working)
+
+    # Stage 2b: Compact/trim prior evidences (locations can be re-read via snapshot_read_lines)
+    evs = working.get("prior_evidences")
+    if isinstance(evs, list) and evs:
+        changed = False
+        for ev in evs:
+            if isinstance(ev, dict) and isinstance(ev.get("explanation"), str):
+                short = truncate_to_token_budget(ev["explanation"], 20)
+                if short != ev["explanation"]:
+                    ev["explanation"] = short
+                    changed = True
+        if changed:
+            _mark("prior_evidences")
+            if _fits(working):
+                return _finalize(working)
+        while evs and not _fits(working):
+            evs.pop()
+            _mark("prior_evidences")
+        if _fits(working):
+            return _finalize(working)
+
+    # Stage 2c: Compact/trim runtime axioms (recoverable via wiki_read)
+    axioms = working.get("codewiki_runtime_axioms")
+    if isinstance(axioms, list) and axioms:
+        changed = False
+        for ax in axioms:
+            if isinstance(ax, dict):
+                for fld, cap in (("statement", 35), ("implication", 25)):
+                    if isinstance(ax.get(fld), str):
+                        short = truncate_to_token_budget(ax[fld], cap)
+                        if short != ax[fld]:
+                            ax[fld] = short
+                            changed = True
+        if changed:
+            _mark("codewiki_runtime_axioms")
+            if _fits(working):
+                return _finalize(working)
+        while axioms and not _fits(working):
+            axioms.pop()
+            _mark("codewiki_runtime_axioms")
+        if _fits(working):
+            return _finalize(working)
+
+    # Stage 3: Progressively shrink values inside role_context while preserving valid JSON
+    orig_role_ctx = envelope.get("role_context")
+    if isinstance(orig_role_ctx, dict) and orig_role_ctx:
+        _mark("role_context")
+        for str_cap, list_cap in ((180, 10), (100, 8), (55, 6), (28, 4), (14, 3)):
+            working["role_context"] = _shrink_json_value(orig_role_ctx, str_cap, list_cap)
+            if _fits(working):
+                return _finalize(working)
+
+        # Stage 4: Drop lowest-priority role_context keys first (preserving finding/challenge longest)
+        rc = working.get("role_context")
+        if isinstance(rc, dict) and rc:
+            omitted_keys: List[str] = []
+            while rc and not _fits(working):
+                victim = min(
+                    rc.keys(),
+                    key=lambda k: (
+                        _ROLE_CTX_KEEP_PRIORITY.get(str(k), 10),
+                        -estimate_tokens(json.dumps(rc[k], ensure_ascii=False, separators=(",", ":"), default=str)),
+                    ),
+                )
+                rc.pop(victim, None)
+                omitted_keys.append(str(victim))
+            if omitted_keys:
+                cand = dict(working)
+                cand["_omitted_role_context_keys"] = omitted_keys
+                if _fits(cand):
+                    working = cand
+            if _fits(working):
+                return _finalize(working)
+
+    # Stage 5: Final valid-JSON safety floor (trim build_config / return minimal valid JSON object)
+    if isinstance(working.get("build_config"), dict):
+        working["build_config"] = {
+            "config_id": working["build_config"].get("config_id", ""),
+            "target": working["build_config"].get("target", ""),
+        }
+        _mark("build_config")
+        if _fits(working):
+            return _finalize(working)
+
+    minimal: Dict[str, Any] = {
+        "scan_id": str(envelope.get("scan_id", ""))[:40],
+        "git_commit": str(envelope.get("git_commit", ""))[:12],
+        "task_id": str(envelope.get("task_id", ""))[:48],
+        "role": str(envelope.get("role", ""))[:24],
+        "_context_trimmed": True,
+    }
+    if _fits(minimal):
+        return _dump(minimal)
+    return _dump({"task_id": str(envelope.get("task_id", ""))[:32], "_context_trimmed": True})
+
+
 def build_role_prompts(task_input: AgentTaskInput) -> Tuple[str, str]:
     """Constructs compact `(system_prompt, user_prompt)` guaranteed to fit `max_prompt_context_tokens`."""
     role = task_input.role
@@ -192,15 +455,13 @@ def build_role_prompts(task_input: AgentTaskInput) -> Tuple[str, str]:
         "role_context": task_input.role_context,
     }
 
-    env_json = json.dumps(envelope, ensure_ascii=False, indent=2)
-    # Final safety guard so total prompt never exceeds max_prompt_context_tokens
+    # Final safety guard so total prompt never exceeds max_prompt_context_tokens.
+    # Do NOT impose an extra hardcoded 5,500-token cap on the metadata envelope when prefetched
+    # source blocks are present: preserve the complete envelope whenever remaining budget allows,
+    # and always produce valid parseable JSON if trimming is genuinely needed.
     overhead = estimate_tokens(system_prompt) + estimate_tokens(task_input.question) + estimate_tokens(schema_hint) + 120
-    # Cap metadata envelope to <= 5500 tokens when prefetched source windows are present so source gets clean headroom
-    max_env_budget = max(600, task_input.max_prompt_context_tokens - overhead)
-    if task_input.prefetched_source_blocks:
-        max_env_budget = min(max_env_budget, 5500)
-    if estimate_tokens(env_json) > max_env_budget:
-        env_json = truncate_to_token_budget(env_json, max_env_budget, suffix="\n  /* ...context capped; query tools for details... */\n}")
+    max_env_budget = max(120, task_input.max_prompt_context_tokens - overhead)
+    env_json = _fit_envelope_json(envelope, max_env_budget)
 
     # Zero-round-trip Prefetched Pinned-Commit Source Windows (strictly within remaining prompt budget)
     prefetch_section = ""
