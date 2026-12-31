@@ -145,6 +145,64 @@ class ContextBudgeter:
             used += cost
         return out
 
+    @staticmethod
+    def _compact_witness_steps(
+        steps: Sequence[Any],
+        max_steps: int = 8,
+        head_steps: int = 3,
+        tail_steps: int = 4,
+    ) -> List[Any]:
+        """Compacts a long `witness_steps` chain while preserving entry + terminal sink steps.
+
+        - Chains up to `max_steps` (default 8) are kept intact.
+        - Longer chains keep `head_steps` entry steps + an explicit omission notice naming the
+          omitted step range + `tail_steps` terminal steps so the final sink is never silently
+          dropped and partial chains are never mistaken for complete witnesses.
+        """
+        total = len(steps)
+        if total <= max_steps or max_steps < 3:
+            return list(steps)
+
+        eff_head = max(1, min(head_steps, max_steps - 2))
+        eff_tail = max(1, min(tail_steps, max_steps - 1 - eff_head))
+        if eff_head + eff_tail >= total:
+            return list(steps)
+
+        omitted = steps[eff_head : total - eff_tail]
+        omitted_count = len(omitted)
+        start_pos = eff_head + 1
+        end_pos = total - eff_tail
+
+        first_idx = omitted[0].get("step_index") if isinstance(omitted[0], dict) else None
+        last_idx = omitted[-1].get("step_index") if isinstance(omitted[-1], dict) else None
+        has_step_indices = (
+            isinstance(first_idx, int)
+            and not isinstance(first_idx, bool)
+            and isinstance(last_idx, int)
+            and not isinstance(last_idx, bool)
+        )
+        start_label = first_idx if has_step_indices else start_pos
+        end_label = last_idx if has_step_indices else end_pos
+
+        if start_label == end_label:
+            range_str = f"step {start_label} of {total}"
+        else:
+            range_str = f"steps {start_label}-{end_label} of {total}"
+
+        omission_marker: Dict[str, Any] = {
+            "omitted": True,
+            "phase": "omitted",
+            "omitted_count": omitted_count,
+            "omitted_step_range": range_str,
+            "omitted_positions_1based": [start_pos, end_pos],
+            "total_steps": total,
+            "note": (
+                f"Omitted {omitted_count} intermediate witness step(s) ({range_str}) to fit context budget; "
+                "entry and terminal sink steps are preserved."
+            ),
+        }
+        return list(steps[:eff_head]) + [omission_marker] + list(steps[-eff_tail:])
+
     def compact_role_context(self, role_ctx: Dict[str, Any]) -> Dict[str, Any]:
         """Bounds arbitrary role_context dictionaries to `role_ctx_budget` tokens."""
         raw = json.dumps(role_ctx, ensure_ascii=False, default=str)
@@ -157,6 +215,8 @@ class ContextBudgeter:
             v_str = json.dumps(v, ensure_ascii=False, default=str)
             if estimate_tokens(v_str) <= per_key_cap:
                 compacted[k] = v
+            elif k == "witness_steps" and isinstance(v, list):
+                compacted[k] = self._compact_witness_steps(v)
             elif isinstance(v, list):
                 trimmed_list = []
                 running = 0
@@ -172,6 +232,8 @@ class ContextBudgeter:
                 for sk, sv in v.items():
                     if isinstance(sv, str):
                         sub[sk] = truncate_to_token_budget(sv, max(40, per_key_cap // max(1, len(v))))
+                    elif sk == "witness_steps" and isinstance(sv, list):
+                        sub[sk] = self._compact_witness_steps(sv)
                     elif isinstance(sv, list) and len(sv) > 6:
                         sub[sk] = sv[:6]
                     else:
